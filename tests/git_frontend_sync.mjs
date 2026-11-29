@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HTML_PATH = path.join(ROOT, "git_mobile_study.html");
 const HTML_TEXT = fs.readFileSync(HTML_PATH, "utf8");
 
@@ -17,7 +18,7 @@ const SCRIPT_SOURCE = extractInlineScript(HTML_TEXT);
 
 function makeElement(id) {
   const classes = new Set();
-  if (id === "sync-status-banner") classes.add("hidden");
+  if (id === "sync-status-banner" || id === "btn-sync-retry") classes.add("hidden");
   return {
     id,
     textContent: "",
@@ -108,10 +109,14 @@ function createHarness({ fetchImpl, initialStorage = {}, confirmResult = true })
     `${SCRIPT_SOURCE}
 globalThis.__test = {
   getStatusMap: () => JSON.parse(JSON.stringify(statusMap)),
+  getCurrentIdx: () => currentIdx,
   getInitialSyncPromise: () => initialSyncPromise,
+  retrySyncProgress,
   markStatus,
   resetAll,
   switchMode,
+  nextCard,
+  setCategory,
 };`,
     ctx,
     { filename: "git_mobile_study.html" }
@@ -206,7 +211,7 @@ async function testPutAndDeleteErrorsNotSilentlyCommitted() {
   assert.equal(h.getEl("progress-badge").textContent, "已記住 0 / 10");
   assert.equal(h.getEl("sync-status-banner").classList.contains("hidden"), false);
   assert.equal(h.getEl("sync-status-banner").classList.contains("sync-banner-error"), true);
-  assert.match(h.getEl("sync-status-banner").textContent, /500/);
+  assert.match(h.getEl("sync-status-text").textContent, /500/);
 
   // 2. Retry with PUT 200 succeeds and clears banner.
   putStatus = 200;
@@ -222,7 +227,7 @@ async function testPutAndDeleteErrorsNotSilentlyCommitted() {
   assert.equal(h.api.getStatusMap()[1], "mastered");
   assert.equal(h.getEl("sync-status-banner").classList.contains("hidden"), false);
   assert.equal(h.getEl("sync-status-banner").classList.contains("sync-banner-error"), true);
-  assert.match(h.getEl("sync-status-banner").textContent, /500/);
+  assert.match(h.getEl("sync-status-text").textContent, /500/);
 }
 
 async function testPutFollowedImmediatelyByDeleteIsSerialized() {
@@ -298,8 +303,78 @@ async function testStaticFallback404KeepsLocalStorageWorking() {
   assert.equal(requests.length, 1, "Static mode should not send PUT after 404");
 }
 
+async function testInitialGet500PausesMutationsUntilRetrySucceeds() {
+  let getStatus = 500;
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET") {
+        if (getStatus !== 200) return jsonResponse(getStatus, { error: "db down" });
+        return jsonResponse(200, { topic: "git", items: { "3": "mastered" } });
+      }
+      return jsonResponse(200, { ok: true });
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+
+  // After GET 500, controls must remain disabled, retry button visible, mutations blocked.
+  assert.equal(h.getEl("btn-mark-mastered").disabled, true);
+  assert.equal(h.getEl("btn-mark-review").disabled, true);
+  assert.equal(h.getEl("btn-reset").disabled, true);
+  assert.equal(h.getEl("btn-sync-retry").classList.contains("hidden"), false);
+  assert.match(h.getEl("sync-status-text").textContent, /500/);
+
+  const blockedMark = await h.api.markStatus("mastered");
+  const blockedReset = await h.api.resetAll();
+  assert.equal(blockedMark, false);
+  assert.equal(blockedReset, false);
+  assert.equal(h.localStorage.getItem("agy_git_flashcards_v1"), null);
+
+  // Server recovers; user clicks retrySyncProgress().
+  getStatus = 200;
+  await h.api.retrySyncProgress();
+  assert.equal(h.getEl("btn-mark-mastered").disabled, false);
+  assert.equal(h.getEl("btn-reset").disabled, false);
+  assert.equal(h.getEl("btn-sync-retry").classList.contains("hidden"), true);
+  assert.equal(h.getEl("sync-status-banner").classList.contains("hidden"), true);
+  assert.deepEqual(h.api.getStatusMap(), { "3": "mastered" });
+}
+
+async function testNoDoubleAdvanceWhenUserNavigatesDuringSave() {
+  const putGate = deferred();
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET") return jsonResponse(200, { topic: "git", items: {} });
+      if (method === "PUT") {
+        await putGate.promise;
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`Unexpected method ${method}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+  assert.equal(h.api.getCurrentIdx(), 0); // Q1
+
+  // Mark Q1 mastered, then immediately navigate manually to Q2 while PUT is still in flight.
+  const putPromise = h.api.markStatus("mastered");
+  h.api.nextCard();
+  assert.equal(h.api.getCurrentIdx(), 1); // Q2
+
+  putGate.resolve();
+  const ok = await putPromise;
+  assert.equal(ok, true);
+  assert.equal(h.api.getStatusMap()[1], "mastered");
+  assert.equal(h.api.getCurrentIdx(), 1, "Should stay on Q2 instead of jumping again to Q3");
+}
+
 await testInitialSyncBlocksEarlyClick();
 await testPutAndDeleteErrorsNotSilentlyCommitted();
 await testPutFollowedImmediatelyByDeleteIsSerialized();
 await testStaticFallback404KeepsLocalStorageWorking();
-console.log("git_frontend_sync: 4/4 scenarios passed");
+await testInitialGet500PausesMutationsUntilRetrySucceeds();
+await testNoDoubleAdvanceWhenUserNavigatesDuringSave();
+console.log("git_frontend_sync: 6/6 scenarios passed");
