@@ -813,11 +813,12 @@ curl -s "http://127.0.0.1:8799/api/progress?topic=git"
             <div class="step-explain">故意先寫 Q3 再寫 Q1，且混入一筆 <code>mastered</code>，這樣後面就能一次驗證「篩選掉已記住」與「不靠寫入順序也能排成 Q1、Q3」。</div>
             <details class="cmd-details">
               <summary>展開完整準備指令（獨立檔 data/sql_lab.db + 獨立埠 8799）</summary>
-              <pre class="code-block"># 終端機 1：清空練習檔並用 8799 啟動
+              <pre class="code-block"># 終端機 1：若單元 1 的 8799 服務仍在執行，先在原終端機按 Ctrl+C 停止
+# 停止後再清空練習檔並啟動，確認出現 Serving http://127.0.0.1:8799 後才送出請求
 rm -f data/sql_lab.db
 python3 backend/study_api.py --db data/sql_lab.db --port 8799
 
-# 終端機 2：依序寫入 Q3(review)、Q1(review)、Q2(mastered)
+# 終端機 2：確認新服務啟動成功後，依序寫入 Q3(review)、Q1(review)、Q2(mastered)
 curl -s -X PUT http://127.0.0.1:8799/api/progress \\
   -H "Content-Type: application/json" \\
   -d '{"topic":"git","card_id":3,"status":"review"}'
@@ -936,7 +937,8 @@ GET /api/progress/review?topic=git -> 200
           <pre class="code-block"># 一鍵重跑自動化整合測試（含 WHERE/ORDER BY 與重啟驗證）
 python3 -m unittest tests/test_sqlite_progress.py -v
 
-# 1. 準備空白練習檔並啟動 8799
+# 1. 若單元 1 的 8799 服務仍在執行，先在原終端機按 Ctrl+C 停止，再清空練習檔並啟動
+#    （確認看到 Serving http://127.0.0.1:8799 啟動成功後，再送出下方請求）
 rm -f data/sql_lab.db
 python3 backend/study_api.py --db data/sql_lab.db --port 8799
 
