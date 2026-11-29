@@ -955,6 +955,24 @@
       }
     }
 
+    let apiSyncEnabled = false;
+
+    async function syncProgressFromApi() {
+      if (location.protocol !== "http:" && location.protocol !== "https:") return;
+      try {
+        const res = await fetch("/api/progress?topic=git", { headers: { Accept: "application/json" } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || typeof data.items !== "object") return;
+        apiSyncEnabled = true;
+        statusMap = data.items;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
+        updateBadges();
+        if (currentMode === "flashcard") renderCard();
+        if (currentMode === "list") renderList();
+      } catch (_) {}
+    }
+
     function saveCardStatus(cardId, state) {
       const latest = readJsonMap(STORAGE_KEY);
       latest[cardId] = state;
@@ -962,6 +980,13 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap));
       } catch (_) {}
+      if (apiSyncEnabled) {
+        fetch("/api/progress", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic: "git", card_id: Number(cardId), status: state })
+        }).catch(() => {});
+      }
     }
 
     function saveUnitDone(unitId) {
@@ -1764,6 +1789,9 @@ Your branch is up to date with 'origin/main'.</pre>
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(UNIT_STORAGE_KEY);
       } catch (_) {}
+      if (apiSyncEnabled) {
+        fetch("/api/progress?topic=git", { method: "DELETE" }).catch(() => {});
+      }
       setCategory("all");
       if (currentMode === "unit") renderUnit();
     }
@@ -1797,6 +1825,7 @@ Your branch is up to date with 'origin/main'.</pre>
 
     renderUnit();
     renderCard();
+    syncProgressFromApi();
   </script>
 </body>
 </html>

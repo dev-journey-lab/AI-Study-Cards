@@ -1,0 +1,113 @@
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "backend"))
+
+import study_api  # noqa: E402
+
+
+def http_json(url: str, method: str = "GET", payload: dict | None = None) -> tuple[int, dict]:
+    data = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(req, timeout=3) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except HTTPError as err:
+        return err.code, json.loads(err.read().decode("utf-8"))
+
+
+class TestSqliteProgressSlice(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / "test_progress.db"
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def _start_server(self):
+        srv = study_api.create_server(db_path=self.db_path, host="127.0.0.1", port=0)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        return srv, thread, f"http://127.0.0.1:{port}"
+
+    def _stop_server(self, srv, thread):
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=3)
+
+    def test_three_evidences_write_dedup_and_restart_persistence(self):
+        # 1. Start server #1 and write card 1 as mastered
+        srv1, t1, base1 = self._start_server()
+        try:
+            code, body = http_json(
+                f"{base1}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "mastered"},
+            )
+            self.assertEqual(code, 200)
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["topic_row_count"], 1)
+
+            # Evidence 1: Read back immediately
+            code, read_body = http_json(f"{base1}/api/progress?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(read_body["items"], {"1": "mastered"})
+
+            # Evidence 2: Resend same card twice (update & idempotent retry) -> still 1 row
+            for status in ("review", "mastered"):
+                code, up_body = http_json(
+                    f"{base1}/api/progress",
+                    method="PUT",
+                    payload={"topic": "git", "card_id": 1, "status": status},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(up_body["topic_row_count"], 1)
+
+            with sqlite3.connect(self.db_path) as conn:
+                total_rows = conn.execute("SELECT COUNT(*) FROM card_progress").fetchone()[0]
+            self.assertEqual(total_rows, 1)
+        finally:
+            self._stop_server(srv1, t1)
+
+        # Evidence 3: Start a brand-new server #2 on the same SQLite DB -> still reads back!
+        srv2, t2, base2 = self._start_server()
+        try:
+            code, after_restart = http_json(f"{base2}/api/progress?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(after_restart["items"], {"1": "mastered"})
+        finally:
+            self._stop_server(srv2, t2)
+
+    def test_validation_rejects_bad_inputs(self):
+        srv, t, base = self._start_server()
+        try:
+            bad_payloads = [
+                {"topic": "unknown", "card_id": 1, "status": "mastered"},
+                {"topic": "git", "card_id": -1, "status": "mastered"},
+                {"topic": "git", "card_id": True, "status": "mastered"},
+                {"topic": "git", "card_id": "1", "status": "mastered"},
+                {"topic": "git", "card_id": [1], "status": "mastered"},
+                {"topic": "git", "card_id": 1, "status": "deleted"},
+            ]
+            for payload in bad_payloads:
+                code, _ = http_json(f"{base}/api/progress", method="PUT", payload=payload)
+                self.assertEqual(code, 400, f"Expected 400 for {payload!r}")
+        finally:
+            self._stop_server(srv, t)
+
+
+if __name__ == "__main__":
+    unittest.main()
