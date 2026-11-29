@@ -108,6 +108,11 @@ class TestSqliteProgressSlice(unittest.TestCase):
         finally:
             self._stop_server(srv, t)
 
+    def test_cli_db_argument_override(self):
+        args = study_api.parse_args(["--db", "data/sql_lab.db", "--port", "8799"])
+        self.assertEqual(args.db, Path("data/sql_lab.db"))
+        self.assertEqual(args.port, 8799)
+
 
 if __name__ == "__main__":
     unittest.main()

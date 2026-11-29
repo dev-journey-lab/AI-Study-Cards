@@ -278,26 +278,36 @@
         <details class="cmd-details">
           <summary>🎯 本單元實作交件標準（點此展開完整重跑指令）</summary>
           <div style="margin-top:8px;">
-            用專案內的真實 SQLite 後端與整合測試，交出兩項證據：<b>重送後筆數仍為 1</b>、<b>重啟伺服器後仍讀得回來</b>。
+            用獨立空白 SQLite 檔 <code>data/sql_lab.db</code> 實跑（不影響平常的 <code>study_progress.db</code>），交出兩項證據：<b>重送後筆數仍為 1</b>、<b>重啟伺服器後仍讀得回來</b>。
           </div>
           <pre class="code-block"># 一鍵重跑自動化整合測試（驗證寫入、去重與重啟讀回）
 python3 -m unittest tests/test_sqlite_progress.py -v
 
-# 手動實測：啟動本機 API
-python3 backend/study_api.py
+# 手動實測：使用獨立空白資料庫啟動本機 API
+rm -f data/sql_lab.db
+python3 backend/study_api.py --db data/sql_lab.db
 
-# 另一終端機依序驗證（重送 Q1 筆數仍為 1，寫 Q2 變成 2）
+# 另一終端機依序驗證（筆數變化：1 -> 1 -> 1 -> 2）
 curl -s -X PUT http://127.0.0.1:8787/api/progress \
   -H "Content-Type: application/json" \
   -d '{"topic":"git","card_id":1,"status":"review"}'
+# 第 1 次改成 mastered（筆數仍為 1）
 curl -s -X PUT http://127.0.0.1:8787/api/progress \
   -H "Content-Type: application/json" \
   -d '{"topic":"git","card_id":1,"status":"mastered"}'
+# 第 2 次重送相同 mastered 請求（冪等重試，筆數仍為 1）
+curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":1,"status":"mastered"}'
+# 寫入不同 card_id: 2（筆數變成 2）
 curl -s -X PUT http://127.0.0.1:8787/api/progress \
   -H "Content-Type: application/json" \
   -d '{"topic":"git","card_id":2,"status":"review"}'
 
-# Ctrl+C 停止並重啟 study_api.py 後，再次讀取
+# Ctrl+C 停止後，沿用同一個 data/sql_lab.db 重啟（不要 rm）
+python3 backend/study_api.py --db data/sql_lab.db
+
+# 再次讀取，確認兩張卡都還在
 curl -s "http://127.0.0.1:8787/api/progress?topic=git"
 # 預期：{"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
         </details>
@@ -646,7 +656,7 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
           <div class="step-explain"><code>(user_id, topic, card_id)</code> 三欄合在一起決定「哪幾次操作屬於同一筆進度」；<code>status</code> 與 <code>updated_at</code> 則是這筆進度可以更新的值。</div>
           <details class="cmd-details">
             <summary>查看本機查詢指令</summary>
-            <pre class="code-block">sed -n '28,39p' backend/study_api.py</pre>
+            <pre class="code-block">sed -n '29,40p' backend/study_api.py</pre>
           </details>
         `;
       } else if (sqlStep === 1) {
@@ -660,8 +670,13 @@ GET /api/progress?topic=git -> 200
 {"topic": "git", "items": {"1": "review"}}</pre>
           <div class="step-explain">資料庫原本沒有 <code>("default", "git", 1)</code> 這組主鍵，因此新增第一筆紀錄，API 讀回 <code>review</code> 且筆數為 <code>1</code>。</div>
           <details class="cmd-details">
-            <summary>展開完整指令</summary>
-            <pre class="code-block">curl -s -X PUT http://127.0.0.1:8787/api/progress \
+            <summary>展開完整指令（使用獨立空白檔 data/sql_lab.db）</summary>
+            <pre class="code-block"># 終端機 1：用獨立空白資料庫啟動，不影響平常的 Git 進度
+rm -f data/sql_lab.db
+python3 backend/study_api.py --db data/sql_lab.db
+
+# 終端機 2：寫入第一筆並讀回
+curl -s -X PUT http://127.0.0.1:8787/api/progress \
   -H "Content-Type: application/json" \
   -d '{"topic":"git","card_id":1,"status":"review"}'
 
@@ -680,11 +695,17 @@ curl -s "http://127.0.0.1:8787/api/progress?topic=git"</pre>
           <div class="step-explain">因為主鍵 <code>("default", "git", 1)</code> 已存在，SQLite 命中 <code>ON CONFLICT DO UPDATE</code> 原地更新 <code>status</code>，狀態變成 <code>mastered</code> 但筆數始終是 <code>1</code>。</div>
           <details class="cmd-details">
             <summary>展開完整指令與 SQLite 驗證</summary>
-            <pre class="code-block">curl -s -X PUT http://127.0.0.1:8787/api/progress \
+            <pre class="code-block"># 第 1 次：從 review 改成 mastered
+curl -s -X PUT http://127.0.0.1:8787/api/progress \
   -H "Content-Type: application/json" \
   -d '{"topic":"git","card_id":1,"status":"mastered"}'
 
-sqlite3 data/study_progress.db \
+# 第 2 次：重送完全相同的請求（冪等重試）
+curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":1,"status":"mastered"}'
+
+sqlite3 data/sql_lab.db \
   "SELECT COUNT(*) FROM card_progress WHERE user_id='default' AND topic='git';"
 # 輸出：1</pre>
           </details>
@@ -732,7 +753,8 @@ sqlite3 data/study_progress.db \
         body.innerHTML = `
           <div class="step-label">步驟 5 / 5・實作驗收與隨堂題</div>
           <div class="step-op">重啟本機伺服器後重新讀取進度，兩張卡仍可讀回：</div>
-          <pre class="code-block"># Ctrl+C 停止並重啟 python3 backend/study_api.py
+          <pre class="code-block"># Ctrl+C 停止後，沿用同一個檔案重啟：
+# python3 backend/study_api.py --db data/sql_lab.db
 GET /api/progress?topic=git -> 200
 {"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
           <div class="step-explain" style="margin-bottom:8px;"><b>隨堂題：</b>如果同一使用者在 <code>sql</code> 主題也標記 <code>card_id = 1</code>，接著又重送一次 <code>git</code> 主題的 <code>card_id = 1</code>，主鍵會怎麼判斷？</div>
