@@ -1007,6 +1007,7 @@
     let reviewLoading = false;
     let reviewLoadError = false;
     let reviewFetchSeq = 0;
+    let syncBannerOwner = "";
 
     function setSyncControlsDisabled(disabled) {
       ["btn-mark-review", "btn-mark-mastered", "btn-reset"].forEach(id => {
@@ -1015,12 +1016,14 @@
       });
     }
 
-    function setSyncBanner(message, type, showRetry = false) {
+    function setSyncBanner(message, type, showRetry = false, owner = "") {
       const banner = document.getElementById("sync-status-banner");
       if (!banner) return;
       const textEl = document.getElementById("sync-status-text");
       const retryBtn = document.getElementById("btn-sync-retry");
       if (!message) {
+        if (owner && syncBannerOwner && syncBannerOwner !== owner) return;
+        syncBannerOwner = "";
         if (textEl) textEl.textContent = "";
         else banner.textContent = "";
         banner.classList.add("hidden");
@@ -1028,6 +1031,7 @@
         if (retryBtn) retryBtn.classList.add("hidden");
         return;
       }
+      syncBannerOwner = owner;
       if (textEl) textEl.textContent = message;
       else banner.textContent = message;
       banner.classList.remove("hidden");
@@ -1119,13 +1123,18 @@
       await apiQueue;
       if (seq !== reviewFetchSeq || !apiSyncEnabled) return null;
       try {
-        const res = await fetch("/api/progress/review?topic=git", { headers: { Accept: "application/json" } });
+        const [res, progRes] = await Promise.all([
+          fetch("/api/progress/review?topic=git", { headers: { Accept: "application/json" } }),
+          fetch("/api/progress?topic=git", { headers: { Accept: "application/json" } }).catch(() => null)
+        ]);
         if (seq !== reviewFetchSeq) return null;
         if (!res.ok) {
           reviewCardIds = null;
           reviewLoading = false;
           reviewLoadError = true;
-          setSyncBanner(`⚠️ 無法讀取待複習題卡（HTTP ${res.status}），請稍後重試。`, "error", false);
+          if (syncBannerOwner !== "mutation") {
+            setSyncBanner(`⚠️ 無法讀取待複習題卡（HTTP ${res.status}），請稍後重試。`, "error", false, "review");
+          }
         } else {
           const data = await res.json();
           if (seq !== reviewFetchSeq) return null;
@@ -1135,12 +1144,33 @@
             reviewCardIds = null;
             reviewLoading = false;
             reviewLoadError = true;
-            setSyncBanner("⚠️ 待複習清單格式異常，請稍後重試。", "error", false);
+            if (syncBannerOwner !== "mutation") {
+              setSyncBanner("⚠️ 待複習清單格式異常，請稍後重試。", "error", false, "review");
+            }
           } else {
+            let nextStatusMap = null;
+            if (progRes && progRes.ok) {
+              try {
+                const progData = await progRes.json();
+                if (progData && progData.items !== null && typeof progData.items === "object" && !Array.isArray(progData.items)) {
+                  nextStatusMap = { ...progData.items };
+                }
+              } catch (_) {}
+            }
+            if (!nextStatusMap) {
+              nextStatusMap = { ...statusMap };
+              const reviewSet = new Set(ids.map(String));
+              Object.keys(nextStatusMap).forEach(k => {
+                if (nextStatusMap[k] === "review" && !reviewSet.has(k)) delete nextStatusMap[k];
+              });
+            }
+            ids.forEach(id => { nextStatusMap[String(id)] = "review"; });
+            statusMap = nextStatusMap;
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
             reviewCardIds = ids;
             reviewLoading = false;
             reviewLoadError = false;
-            setSyncBanner("", "info", false);
+            setSyncBanner("", "info", false, "review");
           }
         }
       } catch (_) {
@@ -1148,7 +1178,9 @@
         reviewCardIds = null;
         reviewLoading = false;
         reviewLoadError = true;
-        setSyncBanner("⚠️ 無法連線到進度伺服器，待複習題卡讀取失敗，請稍後重試。", "error", false);
+        if (syncBannerOwner !== "mutation") {
+          setSyncBanner("⚠️ 無法連線到進度伺服器，待複習題卡讀取失敗，請稍後重試。", "error", false, "review");
+        }
       }
       updateBadges();
       if (currentMode === "flashcard") renderCard();
@@ -1162,7 +1194,7 @@
         return Promise.resolve(true);
       }
       return enqueueApiTask(async () => {
-        setSyncBanner("⏳ 正在儲存進度…", "info");
+        setSyncBanner("⏳ 正在儲存進度…", "info", false, "mutation");
         try {
           const res = await fetch("/api/progress", {
             method: "PUT",
@@ -1170,14 +1202,14 @@
             body: JSON.stringify({ topic: "git", card_id: Number(cardId), status: state })
           });
           if (!res.ok) {
-            setSyncBanner(`⚠️ 儲存失敗（HTTP ${res.status}），進度未寫入，請稍後重試。`, "error");
+            setSyncBanner(`⚠️ 儲存失敗（HTTP ${res.status}），進度未寫入，請稍後重試。`, "error", false, "mutation");
             return false;
           }
           persistLocalCardStatus(cardId, state);
-          setSyncBanner("", "info");
+          setSyncBanner("", "info", false, "mutation");
           return true;
         } catch (_) {
-          setSyncBanner("⚠️ 無法連線到進度伺服器，進度未寫入，請稍後重試。", "error");
+          setSyncBanner("⚠️ 無法連線到進度伺服器，進度未寫入，請稍後重試。", "error", false, "mutation");
           return false;
         }
       });
@@ -2025,17 +2057,17 @@ Your branch is up to date with 'origin/main'.</pre>
       if (!confirm("確定要重置「Git 流程」的單元與題卡進度嗎？")) return false;
       if (apiSyncEnabled) {
         const ok = await enqueueApiTask(async () => {
-          setSyncBanner("⏳ 正在重置進度…", "info");
+          setSyncBanner("⏳ 正在重置進度…", "info", false, "mutation");
           try {
             const res = await fetch("/api/progress?topic=git", { method: "DELETE" });
             if (!res.ok) {
-              setSyncBanner(`⚠️ 重置失敗（HTTP ${res.status}），伺服器進度未清除，請稍後重試。`, "error");
+              setSyncBanner(`⚠️ 重置失敗（HTTP ${res.status}），伺服器進度未清除，請稍後重試。`, "error", false, "mutation");
               return false;
             }
-            setSyncBanner("", "info");
+            setSyncBanner("", "info", false, "mutation");
             return true;
           } catch (_) {
-            setSyncBanner("⚠️ 無法連線到進度伺服器，重置未完成，請稍後重試。", "error");
+            setSyncBanner("⚠️ 無法連線到進度伺服器，重置未完成，請稍後重試。", "error", false, "mutation");
             return false;
           }
         });

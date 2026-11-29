@@ -92,6 +92,7 @@ function createHarness({ fetchImpl, initialStorage = {}, confirmResult = true })
     Object,
     Array,
     Map,
+    Set,
     Number,
     String,
     Boolean,
@@ -511,6 +512,82 @@ async function testStaticModeReviewUsesLocalStorageAndShowsEmptyMsg() {
   assert.equal(h.getEl("c-question").textContent, "目前沒有待複習題卡");
 }
 
+async function testReviewFetchSuccessPreservesWriteErrorBanner() {
+  const putGate = deferred();
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: { "1": "review" } });
+      }
+      if (method === "PUT" && url === "/api/progress") {
+        await putGate.promise;
+        return jsonResponse(500, { error: "write failed" });
+      }
+      if (method === "GET" && url === "/api/progress/review?topic=git") {
+        return jsonResponse(200, { topic: "git", review_card_ids: [1] });
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+
+  // Click markStatus (PUT in flight), then immediately switch to review tab
+  const putPromise = h.api.markStatus("mastered");
+  const reviewPromise = h.api.setCategory("review");
+
+  // PUT fails with 500, then review fetch succeeds with 200
+  putGate.resolve();
+  const putOk = await putPromise;
+  await reviewPromise;
+
+  assert.equal(putOk, false);
+  assert.equal(h.getEl("sync-status-banner").classList.contains("hidden"), false);
+  assert.equal(h.getEl("sync-status-banner").classList.contains("sync-banner-error"), true);
+  assert.match(h.getEl("sync-status-text").textContent, /500/);
+}
+
+async function testReviewTabReconcilesBadgesAndCardStatusFromOtherTab() {
+  let serverDb = { "1": "mastered" };
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: { ...serverDb } });
+      }
+      if (method === "GET" && url === "/api/progress/review?topic=git") {
+        const ids = Object.entries(serverDb)
+          .filter(([, st]) => st === "review")
+          .map(([id]) => Number(id))
+          .sort((a, b) => a - b);
+        return jsonResponse(200, { topic: "git", review_card_ids: ids });
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  assert.equal(h.getEl("progress-badge").textContent, "已記住 1 / 10");
+  assert.equal(h.getEl("cat-review").textContent, "待複習 (0)");
+
+  // Another tab updates Q1 & Q3 to review
+  serverDb = { "1": "review", "3": "review" };
+  h.api.switchMode("list");
+  await h.api.setCategory("review");
+
+  assert.deepEqual(h.api.getFilteredIds(), [1, 3]);
+  assert.equal(h.getEl("cat-review").textContent, "待複習 (2)");
+  assert.equal(h.getEl("progress-badge").textContent, "已記住 0 / 10");
+  assert.match(h.getEl("list-container").innerHTML, /↻ 待複習/);
+  assert.doesNotMatch(h.getEl("list-container").innerHTML, /✓ 已記住/);
+
+  h.api.switchMode("flashcard");
+  assert.equal(h.getEl("c-index").textContent, "Q1 (1/2)");
+  assert.equal(h.getEl("c-status").textContent, "↻ 待複習");
+}
+
 await testInitialSyncBlocksEarlyClick();
 await testPutAndDeleteErrorsNotSilentlyCommitted();
 await testPutFollowedImmediatelyByDeleteIsSerialized();
@@ -521,4 +598,6 @@ await testNullItemsPayloadPreservesCacheAndAllowsRetry();
 await testReviewTabUsesApiOrderAndUpdatesOnMastered();
 await testReviewApiErrorShowsErrorNotEmpty();
 await testStaticModeReviewUsesLocalStorageAndShowsEmptyMsg();
-console.log("git_frontend_sync: 10/10 scenarios passed");
+await testReviewFetchSuccessPreservesWriteErrorBanner();
+await testReviewTabReconcilesBadgesAndCardStatusFromOtherTab();
+console.log("git_frontend_sync: 12/12 scenarios passed");

@@ -23,7 +23,7 @@ class TestGitFrontendSync(unittest.TestCase):
             0,
             f"Frontend sync tests failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
-        self.assertIn("10/10 scenarios passed", proc.stdout)
+        self.assertIn("12/12 scenarios passed", proc.stdout)
 
 
 if __name__ == "__main__":
