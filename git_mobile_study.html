@@ -379,6 +379,29 @@
       transform: scale(0.98);
     }
 
+    .btn:disabled,
+    .icon-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .sync-banner {
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      background: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--border);
+    }
+
+    .sync-banner-error {
+      background: var(--warning-soft);
+      color: var(--warning);
+      border-color: var(--warning);
+    }
+
     .btn-primary {
       background: var(--primary);
       color: var(--primary-fg);
@@ -627,9 +650,11 @@
       <div class="header-actions">
         <span id="progress-badge" class="badge-progress">已記住 0 / 10</span>
         <button onclick="toggleTheme()" class="icon-btn" title="切換深淺色">🌓</button>
-        <button onclick="resetAll()" class="icon-btn" title="重置進度">重置</button>
+        <button id="btn-reset" onclick="resetAll()" class="icon-btn" title="重置進度">重置</button>
       </div>
     </div>
+
+    <div id="sync-status-banner" class="sync-banner hidden" role="status" aria-live="polite"></div>
 
     <div class="tabs">
       <button id="tab-unit" class="tab-btn active" onclick="switchMode('unit')">📖 單元教學</button>
@@ -726,8 +751,8 @@
       </div>
 
       <div class="grade-grid">
-        <button class="btn btn-warning" onclick="markStatus('review')">↻ 待複習</button>
-        <button class="btn btn-success" onclick="markStatus('mastered')">✓ 已記住（下一題）</button>
+        <button id="btn-mark-review" class="btn btn-warning" onclick="markStatus('review')">↻ 待複習</button>
+        <button id="btn-mark-mastered" class="btn btn-success" onclick="markStatus('mastered')">✓ 已記住（下一題）</button>
       </div>
 
       <div class="swipe-tip">💡 支援手機左右滑動換題・進度自動儲存於瀏覽器</div>
@@ -956,37 +981,112 @@
     }
 
     let apiSyncEnabled = false;
+    let apiSyncReady = (location.protocol !== "http:" && location.protocol !== "https:");
+    let apiQueue = Promise.resolve();
+    let initialSyncPromise = Promise.resolve();
 
-    async function syncProgressFromApi() {
-      if (location.protocol !== "http:" && location.protocol !== "https:") return;
-      try {
-        const res = await fetch("/api/progress?topic=git", { headers: { Accept: "application/json" } });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!data || typeof data.items !== "object") return;
-        apiSyncEnabled = true;
-        statusMap = data.items;
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
-        updateBadges();
-        if (currentMode === "flashcard") renderCard();
-        if (currentMode === "list") renderList();
-      } catch (_) {}
+    function setSyncControlsDisabled(disabled) {
+      ["btn-mark-review", "btn-mark-mastered", "btn-reset"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = disabled;
+      });
     }
 
-    function saveCardStatus(cardId, state) {
+    function setSyncBanner(message, type) {
+      const banner = document.getElementById("sync-status-banner");
+      if (!banner) return;
+      if (!message) {
+        banner.textContent = "";
+        banner.classList.add("hidden");
+        banner.classList.remove("sync-banner-error");
+        return;
+      }
+      banner.textContent = message;
+      banner.classList.remove("hidden");
+      banner.classList.toggle("sync-banner-error", type === "error");
+    }
+
+    function enqueueApiTask(taskFn) {
+      const run = apiQueue.then(taskFn, taskFn);
+      apiQueue = run.then(() => undefined, () => undefined);
+      return run;
+    }
+
+    function persistLocalCardStatus(cardId, state) {
       const latest = readJsonMap(STORAGE_KEY);
       latest[cardId] = state;
       statusMap = latest;
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap));
       } catch (_) {}
-      if (apiSyncEnabled) {
-        fetch("/api/progress", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ topic: "git", card_id: Number(cardId), status: state })
-        }).catch(() => {});
+    }
+
+    async function syncProgressFromApi() {
+      if (location.protocol !== "http:" && location.protocol !== "https:") {
+        apiSyncReady = true;
+        setSyncControlsDisabled(false);
+        return;
       }
+      apiSyncReady = false;
+      setSyncControlsDisabled(true);
+      setSyncBanner("⏳ 正在同步進度，請稍候…", "info");
+      try {
+        const res = await fetch("/api/progress?topic=git", { headers: { Accept: "application/json" } });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && typeof data.items === "object" && !Array.isArray(data.items)) {
+            apiSyncEnabled = true;
+            statusMap = data.items;
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
+            setSyncBanner("", "info");
+          } else {
+            apiSyncEnabled = false;
+            setSyncBanner("", "info");
+          }
+        } else if (res.status >= 500) {
+          apiSyncEnabled = false;
+          setSyncBanner(`⚠️ 進度伺服器暫時無法使用（HTTP ${res.status}），目前改用本機暫存。`, "error");
+        } else {
+          apiSyncEnabled = false;
+          setSyncBanner("", "info");
+        }
+      } catch (_) {
+        apiSyncEnabled = false;
+        setSyncBanner("", "info");
+      } finally {
+        apiSyncReady = true;
+        setSyncControlsDisabled(false);
+        updateBadges();
+        if (currentMode === "flashcard") renderCard();
+        if (currentMode === "list") renderList();
+      }
+    }
+
+    function saveCardStatus(cardId, state) {
+      if (!apiSyncEnabled) {
+        persistLocalCardStatus(cardId, state);
+        return Promise.resolve(true);
+      }
+      return enqueueApiTask(async () => {
+        setSyncBanner("⏳ 正在儲存進度…", "info");
+        try {
+          const res = await fetch("/api/progress", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ topic: "git", card_id: Number(cardId), status: state })
+          });
+          if (!res.ok) {
+            setSyncBanner(`⚠️ 儲存失敗（HTTP ${res.status}），進度未寫入，請稍後重試。`, "error");
+            return false;
+          }
+          persistLocalCardStatus(cardId, state);
+          setSyncBanner("", "info");
+          return true;
+        } catch (_) {
+          setSyncBanner("⚠️ 無法連線到進度伺服器，進度未寫入，請稍後重試。", "error");
+          return false;
+        }
+      });
     }
 
     function saveUnitDone(unitId) {
@@ -1697,17 +1797,25 @@ Your branch is up to date with 'origin/main'.</pre>
       renderCard();
     }
 
-    function markStatus(state) {
+    async function markStatus(state) {
+      if (!apiSyncReady) return false;
       const list = getFiltered();
-      if (list.length === 0) return;
+      if (list.length === 0) return false;
       const card = list[currentIdx];
-      saveCardStatus(card.id, state);
+      const ok = await saveCardStatus(card.id, state);
+      if (!ok) {
+        updateBadges();
+        if (currentMode === "flashcard") renderCard();
+        if (currentMode === "list") renderList();
+        return false;
+      }
       updateBadges();
       if (state === "mastered") {
         nextCard();
       } else {
         renderCard();
       }
+      return true;
     }
 
     function renderList() {
@@ -1774,8 +1882,27 @@ Your branch is up to date with 'origin/main'.</pre>
       try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
     }
 
-    function resetAll() {
-      if (!confirm("確定要重置「Git 流程」的單元與題卡進度嗎？")) return;
+    async function resetAll() {
+      if (!apiSyncReady) return false;
+      if (!confirm("確定要重置「Git 流程」的單元與題卡進度嗎？")) return false;
+      if (apiSyncEnabled) {
+        const ok = await enqueueApiTask(async () => {
+          setSyncBanner("⏳ 正在重置進度…", "info");
+          try {
+            const res = await fetch("/api/progress?topic=git", { method: "DELETE" });
+            if (!res.ok) {
+              setSyncBanner(`⚠️ 重置失敗（HTTP ${res.status}），伺服器進度未清除，請稍後重試。`, "error");
+              return false;
+            }
+            setSyncBanner("", "info");
+            return true;
+          } catch (_) {
+            setSyncBanner("⚠️ 無法連線到進度伺服器，重置未完成，請稍後重試。", "error");
+            return false;
+          }
+        });
+        if (!ok) return false;
+      }
       statusMap = {};
       unitMap = {};
       listOpenMap = {};
@@ -1789,11 +1916,9 @@ Your branch is up to date with 'origin/main'.</pre>
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(UNIT_STORAGE_KEY);
       } catch (_) {}
-      if (apiSyncEnabled) {
-        fetch("/api/progress?topic=git", { method: "DELETE" }).catch(() => {});
-      }
       setCategory("all");
       if (currentMode === "unit") renderUnit();
+      return true;
     }
 
     let touchStartX = 0;
@@ -1825,7 +1950,7 @@ Your branch is up to date with 'origin/main'.</pre>
 
     renderUnit();
     renderCard();
-    syncProgressFromApi();
+    initialSyncPromise = syncProgressFromApi();
   </script>
 </body>
 </html>
