@@ -70,9 +70,10 @@ def read_progress(db_path: Path, user_id: str, topic: str) -> dict[str, str]:
     return {str(card_id): status for card_id, status in rows}
 
 
-def read_review_card_ids(db_path: Path, user_id: str, topic: str) -> list[int]:
+def read_review_snapshot(db_path: Path, user_id: str, topic: str) -> tuple[list[int], dict[str, str]]:
     with sqlite3.connect(db_path) as conn:
-        rows = conn.execute(
+        conn.execute("BEGIN")
+        review_rows = conn.execute(
             """
             SELECT card_id
             FROM card_progress
@@ -81,7 +82,13 @@ def read_review_card_ids(db_path: Path, user_id: str, topic: str) -> list[int]:
             """,
             (user_id, topic),
         ).fetchall()
-    return [int(card_id) for (card_id,) in rows]
+        all_rows = conn.execute(
+            "SELECT card_id, status FROM card_progress WHERE user_id = ? AND topic = ? ORDER BY card_id ASC",
+            (user_id, topic),
+        ).fetchall()
+    review_ids = [int(card_id) for (card_id,) in review_rows]
+    items = {str(card_id): status for card_id, status in all_rows}
+    return review_ids, items
 
 
 def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
@@ -135,8 +142,8 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                     self._send_json(400, {"code": "INVALID_TOPIC", "message": "topic is invalid"})
                     return
                 topic = topics[0]
-                review_ids = read_review_card_ids(db_path, "default", topic)
-                self._send_json(200, {"topic": topic, "review_card_ids": review_ids})
+                review_ids, items = read_review_snapshot(db_path, "default", topic)
+                self._send_json(200, {"topic": topic, "review_card_ids": review_ids, "items": items})
                 return
 
             # Serve whitelisted static .html files only

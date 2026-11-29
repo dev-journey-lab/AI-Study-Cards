@@ -126,10 +126,17 @@ class TestSqliteProgressSlice(unittest.TestCase):
                 code, _ = http_json(f"{base1}/api/progress", method="PUT", payload=payload)
                 self.assertEqual(code, 200)
 
-            # Must filter topic='git' & status='review' and sort card_id ASC -> [1, 3]
+            # Must filter topic='git' & status='review' and sort card_id ASC -> [1, 3], with consistent items snapshot
             code, rev = http_json(f"{base1}/api/progress/review?topic=git")
             self.assertEqual(code, 200)
-            self.assertEqual(rev, {"topic": "git", "review_card_ids": [1, 3]})
+            self.assertEqual(
+                rev,
+                {
+                    "topic": "git",
+                    "review_card_ids": [1, 3],
+                    "items": {"1": "review", "2": "mastered", "3": "review"},
+                },
+            )
 
             # Invalid/missing topic -> 400
             for bad_url in (
@@ -154,7 +161,14 @@ class TestSqliteProgressSlice(unittest.TestCase):
         try:
             code, after_restart = http_json(f"{base2}/api/progress/review?topic=git")
             self.assertEqual(code, 200)
-            self.assertEqual(after_restart, {"topic": "git", "review_card_ids": [3]})
+            self.assertEqual(
+                after_restart,
+                {
+                    "topic": "git",
+                    "review_card_ids": [3],
+                    "items": {"1": "mastered", "2": "mastered", "3": "review"},
+                },
+            )
 
             # Change Q3 to mastered -> empty review list []
             code, _ = http_json(
@@ -165,7 +179,14 @@ class TestSqliteProgressSlice(unittest.TestCase):
             self.assertEqual(code, 200)
             code, empty_rev = http_json(f"{base2}/api/progress/review?topic=git")
             self.assertEqual(code, 200)
-            self.assertEqual(empty_rev, {"topic": "git", "review_card_ids": []})
+            self.assertEqual(
+                empty_rev,
+                {
+                    "topic": "git",
+                    "review_card_ids": [],
+                    "items": {"1": "mastered", "2": "mastered", "3": "mastered"},
+                },
+            )
         finally:
             self._stop_server(srv2, t2)
 

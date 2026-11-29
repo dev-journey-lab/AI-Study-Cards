@@ -551,32 +551,40 @@ async function testReviewFetchSuccessPreservesWriteErrorBanner() {
 
 async function testReviewTabReconcilesBadgesAndCardStatusFromOtherTab() {
   let serverDb = { "1": "mastered" };
+  let reviewCalls = 0;
+  let progressCallsAfterInit = 0;
+  let initialized = false;
   const h = createHarness({
     fetchImpl: async (url, opts = {}) => {
       const method = (opts.method || "GET").toUpperCase();
       if (method === "GET" && url === "/api/progress?topic=git") {
+        if (initialized) progressCallsAfterInit++;
         return jsonResponse(200, { topic: "git", items: { ...serverDb } });
       }
       if (method === "GET" && url === "/api/progress/review?topic=git") {
+        reviewCalls++;
         const ids = Object.entries(serverDb)
           .filter(([, st]) => st === "review")
           .map(([id]) => Number(id))
           .sort((a, b) => a - b);
-        return jsonResponse(200, { topic: "git", review_card_ids: ids });
+        return jsonResponse(200, { topic: "git", review_card_ids: ids, items: { ...serverDb } });
       }
       throw new Error(`Unexpected request ${method} ${url}`);
     },
   });
 
   await h.api.getInitialSyncPromise();
+  initialized = true;
   assert.equal(h.getEl("progress-badge").textContent, "已記住 1 / 10");
   assert.equal(h.getEl("cat-review").textContent, "待複習 (0)");
 
-  // Another tab updates Q1 & Q3 to review
+  // Another tab updates Q1 & Q3 to review; single review GET returns consistent snapshot
   serverDb = { "1": "review", "3": "review" };
   h.api.switchMode("list");
   await h.api.setCategory("review");
 
+  assert.equal(reviewCalls, 1);
+  assert.equal(progressCallsAfterInit, 0, "Should use single /api/progress/review snapshot without second GET");
   assert.deepEqual(h.api.getFilteredIds(), [1, 3]);
   assert.equal(h.getEl("cat-review").textContent, "待複習 (2)");
   assert.equal(h.getEl("progress-badge").textContent, "已記住 0 / 10");
@@ -586,6 +594,49 @@ async function testReviewTabReconcilesBadgesAndCardStatusFromOtherTab() {
   h.api.switchMode("flashcard");
   assert.equal(h.getEl("c-index").textContent, "Q1 (1/2)");
   assert.equal(h.getEl("c-status").textContent, "↻ 待複習");
+}
+
+async function testDelayedReviewJsonDoesNotOverwriteNewWriteAfterLeavingTab() {
+  const jsonGate = deferred();
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: { "1": "review" } });
+      }
+      if (method === "GET" && url === "/api/progress/review?topic=git") {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            await jsonGate.promise;
+            return { topic: "git", review_card_ids: [1], items: { "1": "review" } };
+          },
+        };
+      }
+      if (method === "PUT" && url === "/api/progress") {
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+
+  // Enter review tab (res.json() is delayed), then leave for "all" and mark Q1 mastered
+  const staleReviewPromise = h.api.setCategory("review");
+  await Promise.resolve();
+  await h.api.setCategory("all");
+  const ok = await h.api.markStatus("mastered");
+  assert.equal(ok, true);
+  assert.equal(h.api.getStatusMap()[1], "mastered");
+
+  // Delayed stale review JSON finally resolves -> must NOT overwrite Q1 back to review
+  jsonGate.resolve();
+  await staleReviewPromise;
+  assert.equal(h.api.getStatusMap()[1], "mastered");
+  assert.equal(JSON.parse(h.localStorage.getItem("agy_git_flashcards_v1"))["1"], "mastered");
 }
 
 await testInitialSyncBlocksEarlyClick();
@@ -600,4 +651,5 @@ await testReviewApiErrorShowsErrorNotEmpty();
 await testStaticModeReviewUsesLocalStorageAndShowsEmptyMsg();
 await testReviewFetchSuccessPreservesWriteErrorBanner();
 await testReviewTabReconcilesBadgesAndCardStatusFromOtherTab();
-console.log("git_frontend_sync: 12/12 scenarios passed");
+await testDelayedReviewJsonDoesNotOverwriteNewWriteAfterLeavingTab();
+console.log("git_frontend_sync: 13/13 scenarios passed");

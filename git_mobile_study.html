@@ -1051,6 +1051,7 @@
     }
 
     function persistLocalCardStatus(cardId, state) {
+      reviewFetchSeq++;
       const latest = readJsonMap(STORAGE_KEY);
       latest[cardId] = state;
       statusMap = latest;
@@ -1123,11 +1124,8 @@
       await apiQueue;
       if (seq !== reviewFetchSeq || !apiSyncEnabled) return null;
       try {
-        const [res, progRes] = await Promise.all([
-          fetch("/api/progress/review?topic=git", { headers: { Accept: "application/json" } }),
-          fetch("/api/progress?topic=git", { headers: { Accept: "application/json" } }).catch(() => null)
-        ]);
-        if (seq !== reviewFetchSeq) return null;
+        const res = await fetch("/api/progress/review?topic=git", { headers: { Accept: "application/json" } });
+        if (seq !== reviewFetchSeq || !apiSyncEnabled || currentCat !== "review") return null;
         if (!res.ok) {
           reviewCardIds = null;
           reviewLoading = false;
@@ -1137,10 +1135,12 @@
           }
         } else {
           const data = await res.json();
-          if (seq !== reviewFetchSeq) return null;
+          if (seq !== reviewFetchSeq || !apiSyncEnabled || currentCat !== "review") return null;
           const ids = data && Array.isArray(data.review_card_ids) ? data.review_card_ids : null;
           const validIds = ids !== null && ids.every(id => typeof id === "number" && Number.isInteger(id));
-          if (!validIds) {
+          const hasItemsField = data && Object.prototype.hasOwnProperty.call(data, "items");
+          const validItems = !hasItemsField || (data.items !== null && typeof data.items === "object" && !Array.isArray(data.items));
+          if (!validIds || !validItems) {
             reviewCardIds = null;
             reviewLoading = false;
             reviewLoadError = true;
@@ -1148,24 +1148,17 @@
               setSyncBanner("⚠️ 待複習清單格式異常，請稍後重試。", "error", false, "review");
             }
           } else {
-            let nextStatusMap = null;
-            if (progRes && progRes.ok) {
-              try {
-                const progData = await progRes.json();
-                if (progData && progData.items !== null && typeof progData.items === "object" && !Array.isArray(progData.items)) {
-                  nextStatusMap = { ...progData.items };
-                }
-              } catch (_) {}
-            }
-            if (!nextStatusMap) {
-              nextStatusMap = { ...statusMap };
+            if (hasItemsField) {
+              statusMap = { ...data.items };
+            } else {
+              const nextStatusMap = { ...statusMap };
               const reviewSet = new Set(ids.map(String));
               Object.keys(nextStatusMap).forEach(k => {
                 if (nextStatusMap[k] === "review" && !reviewSet.has(k)) delete nextStatusMap[k];
               });
+              ids.forEach(id => { nextStatusMap[String(id)] = "review"; });
+              statusMap = nextStatusMap;
             }
-            ids.forEach(id => { nextStatusMap[String(id)] = "review"; });
-            statusMap = nextStatusMap;
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
             reviewCardIds = ids;
             reviewLoading = false;
@@ -1174,7 +1167,7 @@
           }
         }
       } catch (_) {
-        if (seq !== reviewFetchSeq) return null;
+        if (seq !== reviewFetchSeq || !apiSyncEnabled || currentCat !== "review") return null;
         reviewCardIds = null;
         reviewLoading = false;
         reviewLoadError = true;
