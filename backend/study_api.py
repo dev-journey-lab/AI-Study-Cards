@@ -8,6 +8,7 @@ Then open:
     http://127.0.0.1:8787/git_mobile_study.html
 """
 
+import argparse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -17,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = ROOT / "data" / "study_progress.db"
-ALLOWED_TOPICS = {"git", "ux", "api", "react", "security", "docker", "cicd", "ms", "mcp"}
+ALLOWED_TOPICS = {"git", "ux", "api", "react", "sql", "security", "docker", "cicd", "ms", "mcp"}
 ALLOWED_STATUSES = {"mastered", "review"}
 MAX_BODY_BYTES = 4096
 
@@ -198,9 +199,23 @@ def create_server(db_path: Path = DEFAULT_DB_PATH, host: str = "127.0.0.1", port
     return ThreadingHTTPServer((host, port), make_handler(db_path))
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run local SQLite backend for AI-Study-Cards.")
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=DEFAULT_DB_PATH,
+        help="Path to SQLite database file (default: data/study_progress.db)",
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
-    srv = create_server()
-    print(f"[study-api] Serving http://127.0.0.1:8787 (SQLite: {DEFAULT_DB_PATH})", flush=True)
+    args = parse_args()
+    srv = create_server(db_path=args.db, host=args.host, port=args.port)
+    print(f"[study-api] Serving http://{args.host}:{args.port} (SQLite: {args.db})", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
