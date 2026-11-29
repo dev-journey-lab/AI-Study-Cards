@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Minimal local SQLite backend for AI-Study-Cards (Level 2 Vertical Slice).
+
+Run:
+    python3 backend/study_api.py
+
+Then open:
+    http://127.0.0.1:8787/git_mobile_study.html
+"""
+
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import sqlite3
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = ROOT / "data" / "study_progress.db"
+ALLOWED_TOPICS = {"git", "ux", "api", "react", "security", "docker", "cicd", "ms", "mcp"}
+ALLOWED_STATUSES = {"mastered", "review"}
+MAX_BODY_BYTES = 4096
+
+
+def init_db(db_path: Path) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS card_progress (
+                user_id TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                card_id INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, topic, card_id)
+            )
+            """
+        )
+        conn.commit()
+
+
+def upsert_progress(db_path: Path, user_id: str, topic: str, card_id: int, status: str) -> int:
+    now = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO card_progress (user_id, topic, card_id, status, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, topic, card_id)
+            DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
+            """,
+            (user_id, topic, card_id, status, now),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
+            (user_id, topic),
+        ).fetchone()
+        return int(row[0]) if row else 0
+
+
+def read_progress(db_path: Path, user_id: str, topic: str) -> dict[str, str]:
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT card_id, status FROM card_progress WHERE user_id = ? AND topic = ? ORDER BY card_id",
+            (user_id, topic),
+        ).fetchall()
+    return {str(card_id): status for card_id, status in rows}
+
+
+def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "DELETE FROM card_progress WHERE user_id = ? AND topic = ?",
+            (user_id, topic),
+        )
+        conn.commit()
+
+
+def make_handler(db_path: Path, static_root: Path = ROOT):
+    allowed_html = {p.name for p in static_root.glob("*.html")}
+
+    class StudyApiHandler(BaseHTTPRequestHandler):
+        def _send_json(self, code: int, payload: dict) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt: str, *args) -> None:
+            # Structured concise log line for local troubleshooting
+            print(f"[study-api] {self.address_string()} - {fmt % args}", flush=True)
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            if path == "/api/health":
+                self._send_json(200, {"status": "ok"})
+                return
+
+            if path == "/api/progress":
+                qs = parse_qs(parsed.query)
+                topics = qs.get("topic")
+                if not topics or len(topics) != 1 or topics[0] not in ALLOWED_TOPICS:
+                    self._send_json(400, {"code": "INVALID_TOPIC", "message": "topic is invalid"})
+                    return
+                topic = topics[0]
+                items = read_progress(db_path, "default", topic)
+                self._send_json(200, {"topic": topic, "items": items})
+                return
+
+            # Serve whitelisted static .html files only
+            target = "index.html" if path in ("", "/") else path.lstrip("/")
+            if target in allowed_html:
+                data = (static_root / target).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            self._send_json(404, {"code": "NOT_FOUND", "message": "route not found"})
+
+        def do_PUT(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/progress":
+                self._send_json(404, {"code": "NOT_FOUND", "message": "route not found"})
+                return
+
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None or not raw_len.isdigit():
+                self._send_json(400, {"code": "INVALID_LENGTH", "message": "valid Content-Length required"})
+                return
+            length = int(raw_len)
+            if length <= 0 or length > MAX_BODY_BYTES:
+                self._send_json(413 if length > MAX_BODY_BYTES else 400, {"code": "INVALID_BODY_SIZE"})
+                return
+
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(400, {"code": "INVALID_JSON"})
+                return
+
+            if not isinstance(payload, dict):
+                self._send_json(400, {"code": "INVALID_PAYLOAD"})
+                return
+
+            topic = payload.get("topic")
+            card_id = payload.get("card_id")
+            status = payload.get("status")
+
+            if not isinstance(topic, str) or topic not in ALLOWED_TOPICS:
+                self._send_json(400, {"code": "INVALID_TOPIC"})
+                return
+            if isinstance(card_id, bool) or not isinstance(card_id, int) or card_id < 1 or card_id > 100:
+                self._send_json(400, {"code": "INVALID_CARD_ID"})
+                return
+            if not isinstance(status, str) or status not in ALLOWED_STATUSES:
+                self._send_json(400, {"code": "INVALID_STATUS"})
+                return
+
+            count = upsert_progress(db_path, "default", topic, card_id, status)
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "topic": topic,
+                    "card_id": card_id,
+                    "status": status,
+                    "topic_row_count": count,
+                },
+            )
+
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/progress":
+                self._send_json(404, {"code": "NOT_FOUND"})
+                return
+            qs = parse_qs(parsed.query)
+            topics = qs.get("topic")
+            if not topics or len(topics) != 1 or topics[0] not in ALLOWED_TOPICS:
+                self._send_json(400, {"code": "INVALID_TOPIC"})
+                return
+            delete_progress(db_path, "default", topics[0])
+            self._send_json(200, {"ok": True, "topic": topics[0]})
+
+    return StudyApiHandler
+
+
+def create_server(db_path: Path = DEFAULT_DB_PATH, host: str = "127.0.0.1", port: int = 8787) -> ThreadingHTTPServer:
+    init_db(db_path)
+    return ThreadingHTTPServer((host, port), make_handler(db_path))
+
+
+if __name__ == "__main__":
+    srv = create_server()
+    print(f"[study-api] Serving http://127.0.0.1:8787 (SQLite: {DEFAULT_DB_PATH})", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
