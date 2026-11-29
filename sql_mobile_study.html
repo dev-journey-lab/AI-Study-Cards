@@ -251,19 +251,24 @@
       <button id="cat-review" class="cat-pill" onclick="setCategory('review')">待複習 (0)</button>
     </div>
 
-    <!-- VIEW 0: Interactive Unit -->
+    <!-- VIEW 0: Interactive Units -->
     <div id="view-unit">
+      <div class="grade-grid" style="margin-bottom:12px;">
+        <button id="btn-sel-unit1" class="btn btn-primary" onclick="selectSqlUnit('unit1')">單元 1：主鍵與去重</button>
+        <button id="btn-sel-unit2" class="btn" onclick="selectSqlUnit('unit2')">單元 2：待複習查詢</button>
+      </div>
+
       <div class="card">
         <div class="card-meta">
           <div class="meta-left">
-            <span class="q-num">階段 2・實戰單元 1 / 1</span>
+            <span id="unit-num-pill" class="q-num">階段 2・實戰單元 1 / 2</span>
             <span class="q-cat">SQLite 真實資料表・5～8 分鐘</span>
             <span id="unit-status-tag" class="status-tag hidden"></span>
           </div>
-          <span id="unit-summary-badge" class="q-cat">學完 0 / 1 單元</span>
+          <span id="unit-summary-badge" class="q-cat">學完 0 / 2 單元</span>
         </div>
-        <div class="question-text" style="margin-bottom:6px;">同一張卡標記兩次，為什麼資料庫只有一筆？</div>
-        <div class="unit-goal">
+        <div id="unit-title" class="question-text" style="margin-bottom:6px;">同一張卡標記兩次，為什麼資料庫只有一筆？</div>
+        <div id="unit-goal-text" class="unit-goal">
           <b>核心原理：</b><code>(user_id, topic, card_id)</code> 定義哪幾次操作屬於同一筆進度，<code>status</code> 則是這筆進度可以更新的值。
         </div>
       </div>
@@ -275,42 +280,7 @@
           <button id="btn-sql-prev" class="btn" onclick="prevSqlStep()">← 上一步</button>
           <button id="btn-sql-next" class="btn btn-primary" onclick="nextSqlStep()">下一步 →</button>
         </div>
-        <details class="cmd-details">
-          <summary>🎯 本單元實作交件標準（點此展開完整重跑指令）</summary>
-          <div style="margin-top:8px;">
-            用獨立空白 SQLite 檔 <code>data/sql_lab.db</code> 與獨立埠 <code>8799</code> 實跑（不影響日常 <code>8787</code> 與 <code>study_progress.db</code>），交出兩項證據：<b>重送後筆數仍為 1</b>、<b>重啟伺服器後仍讀得回來</b>。
-          </div>
-          <pre class="code-block"># 一鍵重跑自動化整合測試（驗證寫入、去重與重啟讀回）
-python3 -m unittest tests/test_sqlite_progress.py -v
-
-# 手動實測：使用獨立空白資料庫啟動本機 API
-rm -f data/sql_lab.db
-python3 backend/study_api.py --db data/sql_lab.db --port 8799
-
-# 另一終端機依序驗證（筆數變化：1 -> 1 -> 1 -> 2）
-curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
-  -d '{"topic":"git","card_id":1,"status":"review"}'
-# 第 1 次改成 mastered（筆數仍為 1）
-curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
-  -d '{"topic":"git","card_id":1,"status":"mastered"}'
-# 第 2 次重送相同 mastered 請求（冪等重試，筆數仍為 1）
-curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
-  -d '{"topic":"git","card_id":1,"status":"mastered"}'
-# 寫入不同 card_id: 2（筆數變成 2）
-curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
-  -d '{"topic":"git","card_id":2,"status":"review"}'
-
-# Ctrl+C 停止後，沿用同一個 data/sql_lab.db 重啟（不要 rm）
-python3 backend/study_api.py --db data/sql_lab.db --port 8799
-
-# 再次讀取，確認兩張卡都還在
-curl -s "http://127.0.0.1:8799/api/progress?topic=git"
-# 預期：{"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
-        </details>
+        <details id="sql-deliverable" class="cmd-details"></details>
       </div>
     </div>
 
@@ -529,9 +499,10 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
     let currentIdx = 0;
     let showAns = false;
     let showHint = false;
-    let sqlStep = 0;
-    let sqlPred = null;
-    let sqlQuiz = null;
+    let activeUnit = "unit1";
+    let sqlStepMap = { unit1: 0, unit2: 0 };
+    let sqlPredMap = { unit1: null, unit2: null };
+    let sqlQuizMap = { unit1: null, unit2: null };
 
     function escapeHtml(str) {
       return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -580,10 +551,10 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
       document.getElementById("progress-badge").textContent = `已記住 ${mastered} / ${CARDS.length}`;
       document.getElementById("cat-review").textContent = `待複習 (${review})`;
       const ub = document.getElementById("unit-summary-badge");
-      if (ub) ub.textContent = `學完 ${unitsDone} / 1 單元`;
+      if (ub) ub.textContent = `學完 ${unitsDone} / 2 單元`;
       const st = document.getElementById("unit-status-tag");
       if (st) {
-        if (unitMap.unit1) {
+        if (unitMap[activeUnit]) {
           st.textContent = "✓ 已完成";
           st.className = "status-tag status-mastered";
         } else {
@@ -622,30 +593,58 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    function setSqlStep(idx) { sqlStep = Math.max(0, Math.min(4, idx)); renderSqlUnit(); }
-    function prevSqlStep() { if (sqlStep > 0) setSqlStep(sqlStep - 1); }
-    function nextSqlStep() { if (sqlStep < 4) setSqlStep(sqlStep + 1); }
-    function pickSqlPred(c) { sqlPred = c; renderSqlUnit(); }
+    function selectSqlUnit(unitId) {
+      activeUnit = unitId;
+      renderSqlUnit();
+    }
+
+    function setSqlStep(idx) { sqlStepMap[activeUnit] = Math.max(0, Math.min(4, idx)); renderSqlUnit(); }
+    function prevSqlStep() { if (sqlStepMap[activeUnit] > 0) setSqlStep(sqlStepMap[activeUnit] - 1); }
+    function nextSqlStep() { if (sqlStepMap[activeUnit] < 4) setSqlStep(sqlStepMap[activeUnit] + 1); }
+    function pickSqlPred(c) { sqlPredMap[activeUnit] = c; renderSqlUnit(); }
     function pickSqlQuiz(c) {
-      sqlQuiz = c;
-      if (c === 0) { saveUnitDone("unit1"); }
+      sqlQuizMap[activeUnit] = c;
+      if (c === 0) { saveUnitDone(activeUnit); }
       renderSqlUnit();
     }
 
     function renderSqlUnit() {
       updateBadges();
-      const labels = ["1. 查主鍵", "2. 寫第一筆", "3. 改同一筆", "4. 卡點預測", "5. 實作驗收"];
+      ["unit1", "unit2"].forEach(uid => {
+        const b = document.getElementById(`btn-sel-${uid}`);
+        if (b) b.className = uid === activeUnit ? "btn btn-primary" : "btn";
+      });
+
+      const isU1 = activeUnit === "unit1";
+      const sqlStep = sqlStepMap[activeUnit];
+      const sqlPred = sqlPredMap[activeUnit];
+      const sqlQuiz = sqlQuizMap[activeUnit];
+
+      document.getElementById("unit-num-pill").textContent = isU1 ? "階段 2・實戰單元 1 / 2" : "階段 2・實戰單元 2 / 2";
+      document.getElementById("unit-title").textContent = isU1
+        ? "同一張卡標記兩次，為什麼資料庫只有一筆？"
+        : "從 SQLite 找出待複習題卡";
+      document.getElementById("unit-goal-text").innerHTML = isU1
+        ? `<b>核心原理：</b><code>(user_id, topic, card_id)</code> 定義哪幾次操作屬於同一筆進度，<code>status</code> 則是這筆進度可以更新的值。`
+        : `<b>核心原理：</b><code>WHERE</code> 決定留下哪些列、<code>ORDER BY</code> 決定顯示順序；用同一個讀取交易回傳清單與完整進度，確保畫面一致。`;
+
+      const labels = isU1
+        ? ["1. 查主鍵", "2. 寫第一筆", "3. 改同一筆", "4. 卡點預測", "5. 實作驗收"]
+        : ["1. 準備資料", "2. 篩選", "3. 排序", "4. 預測卡點", "5. 實作驗收"];
       document.getElementById("sql-step-pills").innerHTML = labels.map((lb, i) => {
-        const cls = i === sqlStep ? "step-pill active" : (i === 4 && unitMap.unit1) ? "step-pill done" : "step-pill";
+        const cls = i === sqlStep ? "step-pill active" : (i === 4 && unitMap[activeUnit]) ? "step-pill done" : "step-pill";
         return `<button class="${cls}" onclick="setSqlStep(${i})">${lb}</button>`;
       }).join("");
 
       const body = document.getElementById("sql-body");
-      if (sqlStep === 0) {
-        body.innerHTML = `
-          <div class="step-label">步驟 1 / 5・打開 card_progress 的建表語句</div>
-          <div class="step-op">檢查 <code>backend/study_api.py</code> 如何定義進度資料表</div>
-          <pre class="code-block">CREATE TABLE IF NOT EXISTS card_progress (
+      const deliv = document.getElementById("sql-deliverable");
+
+      if (isU1) {
+        if (sqlStep === 0) {
+          body.innerHTML = `
+            <div class="step-label">步驟 1 / 5・打開 card_progress 的建表語句</div>
+            <div class="step-op">檢查 <code>backend/study_api.py</code> 如何定義進度資料表</div>
+            <pre class="code-block">CREATE TABLE IF NOT EXISTS card_progress (
     user_id TEXT NOT NULL,
     topic TEXT NOT NULL,
     card_id INTEGER NOT NULL,
@@ -653,117 +652,314 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, topic, card_id)
 )</pre>
-          <div class="step-explain"><code>(user_id, topic, card_id)</code> 三欄合在一起決定「哪幾次操作屬於同一筆進度」；<code>status</code> 與 <code>updated_at</code> 則是這筆進度可以更新的值。</div>
-          <details class="cmd-details">
-            <summary>查看本機查詢指令</summary>
-            <pre class="code-block">sed -n '29,40p' backend/study_api.py</pre>
-          </details>
-        `;
-      } else if (sqlStep === 1) {
-        body.innerHTML = `
-          <div class="step-label">步驟 2 / 5・把 Git Q1 標成 review</div>
-          <div class="step-op">送出第一筆 <code>PUT /api/progress</code>，接著用 <code>GET</code> 讀回</div>
-          <pre class="code-block">PUT /api/progress -> 200
+            <div class="step-explain"><code>(user_id, topic, card_id)</code> 三欄合在一起決定「哪幾次操作屬於同一筆進度」；<code>status</code> 與 <code>updated_at</code> 則是這筆進度可以更新的值。</div>
+            <details class="cmd-details">
+              <summary>查看本機查詢指令</summary>
+              <pre class="code-block">sed -n '29,40p' backend/study_api.py</pre>
+            </details>
+          `;
+        } else if (sqlStep === 1) {
+          body.innerHTML = `
+            <div class="step-label">步驟 2 / 5・把 Git Q1 標成 review</div>
+            <div class="step-op">送出第一筆 <code>PUT /api/progress</code>，接著用 <code>GET</code> 讀回</div>
+            <pre class="code-block">PUT /api/progress -> 200
 {"ok": true, "topic": "git", "card_id": 1, "status": "review", "topic_row_count": 1}
 
 GET /api/progress?topic=git -> 200
 {"topic": "git", "items": {"1": "review"}}</pre>
-          <div class="step-explain">資料庫原本沒有 <code>("default", "git", 1)</code> 這組主鍵，因此新增第一筆紀錄，API 讀回 <code>review</code> 且筆數為 <code>1</code>。</div>
-          <details class="cmd-details">
-            <summary>展開完整指令（使用獨立空白檔 data/sql_lab.db）</summary>
-            <pre class="code-block"># 終端機 1：用獨立空白資料庫啟動，不影響平常的 Git 進度
+            <div class="step-explain">資料庫原本沒有 <code>("default", "git", 1)</code> 這組主鍵，因此新增第一筆紀錄，API 讀回 <code>review</code> 且筆數為 <code>1</code>。</div>
+            <details class="cmd-details">
+              <summary>展開完整指令（使用獨立空白檔 data/sql_lab.db）</summary>
+              <pre class="code-block"># 終端機 1：用獨立空白資料庫啟動，不影響平常的 Git 進度
 rm -f data/sql_lab.db
 python3 backend/study_api.py --db data/sql_lab.db --port 8799
 
 # 終端機 2：寫入第一筆並讀回
-curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
   -d '{"topic":"git","card_id":1,"status":"review"}'
 
 curl -s "http://127.0.0.1:8799/api/progress?topic=git"</pre>
-          </details>
-        `;
-      } else if (sqlStep === 2) {
-        body.innerHTML = `
-          <div class="step-label">步驟 3 / 5・把同一張卡改成 mastered，再重送一次</div>
-          <div class="step-op">對 <code>card_id: 1</code> 連續送兩次 <code>mastered</code> 更新</div>
-          <pre class="code-block"># 第 1 次：從 review 改成 mastered
+            </details>
+          `;
+        } else if (sqlStep === 2) {
+          body.innerHTML = `
+            <div class="step-label">步驟 3 / 5・把同一張卡改成 mastered，再重送一次</div>
+            <div class="step-op">對 <code>card_id: 1</code> 連續送兩次 <code>mastered</code> 更新</div>
+            <pre class="code-block"># 第 1 次：從 review 改成 mastered
 {"ok": true, "topic": "git", "card_id": 1, "status": "mastered", "topic_row_count": 1}
 
 # 第 2 次：重送相同請求（冪等重試）
 {"ok": true, "topic": "git", "card_id": 1, "status": "mastered", "topic_row_count": 1}</pre>
-          <div class="step-explain">因為主鍵 <code>("default", "git", 1)</code> 已存在，SQLite 命中 <code>ON CONFLICT DO UPDATE</code> 原地更新 <code>status</code>，狀態變成 <code>mastered</code> 但筆數始終是 <code>1</code>。</div>
-          <details class="cmd-details">
-            <summary>展開完整指令與 SQLite 驗證</summary>
-            <pre class="code-block"># 第 1 次：從 review 改成 mastered
-curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
+            <div class="step-explain">因為主鍵 <code>("default", "git", 1)</code> 已存在，SQLite 命中 <code>ON CONFLICT DO UPDATE</code> 原地更新 <code>status</code>，狀態變成 <code>mastered</code> 但筆數始終是 <code>1</code>。</div>
+            <details class="cmd-details">
+              <summary>展開完整指令與 SQLite 驗證</summary>
+              <pre class="code-block"># 第 1 次：從 review 改成 mastered
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
   -d '{"topic":"git","card_id":1,"status":"mastered"}'
 
 # 第 2 次：重送完全相同的請求（冪等重試）
-curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
   -d '{"topic":"git","card_id":1,"status":"mastered"}'
 
-sqlite3 data/sql_lab.db \
+sqlite3 data/sql_lab.db \\
   "SELECT COUNT(*) FROM card_progress WHERE user_id='default' AND topic='git';"
 # 輸出：1</pre>
-          </details>
-        `;
-      } else if (sqlStep === 3) {
-        const predHtml = sqlPred !== null ? `
-          <div class="feedback-box ${sqlPred === 0 ? "feedback-ok" : "feedback-warn"}">
-            <b>${sqlPred === 0 ? "✓ 判斷完全正確！" : "↻ 再看一次主鍵包含哪三欄！"}</b>
-            複合主鍵是 <code>(user_id, topic, card_id)</code>。即使 <code>user_id</code> 和 <code>topic</code> 相同，只要 <code>card_id</code> 從 <code>1</code> 變成 <code>2</code>，就是一組全新的主鍵，所以資料庫筆數會變成 <code>2</code>。
-          </div>
-        ` : "";
-        body.innerHTML = `
-          <div class="step-label">步驟 4 / 5・常見卡點預測</div>
-          <div class="hint-box" style="margin-bottom:10px;">🔄 <b>情境切換：</b>資料庫目前已有 <code>("default", "git", 1, "mastered")</code>（共 1 筆）。現在<b>同一位使用者</b>再把 Git <b>Q2（card_id: 2）</b>標成 <code>review</code>。</div>
-          <div class="step-op">送出後，<code>card_progress</code> 的筆數會怎麼變？</div>
-          <div class="choice-list">
-            <button class="choice-btn ${sqlPred === 0 ? "correct" : ""}" onclick="pickSqlPred(0)">A. 筆數變成 2，因為 card_id 不同，(user_id, topic, card_id) 是新的主鍵組合</button>
-            <button class="choice-btn ${sqlPred === 1 ? "wrong" : ""}" onclick="pickSqlPred(1)">B. 筆數維持 1，因為同一使用者在同一主題只能有一筆紀錄</button>
-          </div>
-          ${predHtml}
-          <details class="cmd-details">
-            <summary>展開實測指令與真實輸出</summary>
-            <pre class="code-block">curl -s -X PUT http://127.0.0.1:8799/api/progress \
-  -H "Content-Type: application/json" \
+            </details>
+          `;
+        } else if (sqlStep === 3) {
+          const predHtml = sqlPred !== null ? `
+            <div class="feedback-box ${sqlPred === 0 ? "feedback-ok" : "feedback-warn"}">
+              <b>${sqlPred === 0 ? "✓ 判斷完全正確！" : "↻ 再看一次主鍵包含哪三欄！"}</b>
+              複合主鍵是 <code>(user_id, topic, card_id)</code>。即使 <code>user_id</code> 和 <code>topic</code> 相同，只要 <code>card_id</code> 從 <code>1</code> 變成 <code>2</code>，就是一組全新的主鍵，所以資料庫筆數會變成 <code>2</code>。
+            </div>
+          ` : "";
+          body.innerHTML = `
+            <div class="step-label">步驟 4 / 5・常見卡點預測</div>
+            <div class="hint-box" style="margin-bottom:10px;">🔄 <b>情境切換：</b>資料庫目前已有 <code>("default", "git", 1, "mastered")</code>（共 1 筆）。現在<b>同一位使用者</b>再把 Git <b>Q2（card_id: 2）</b>標成 <code>review</code>。</div>
+            <div class="step-op">送出後，<code>card_progress</code> 的筆數會怎麼變？</div>
+            <div class="choice-list">
+              <button class="choice-btn ${sqlPred === 0 ? "correct" : ""}" onclick="pickSqlPred(0)">A. 筆數變成 2，因為 card_id 不同，(user_id, topic, card_id) 是新的主鍵組合</button>
+              <button class="choice-btn ${sqlPred === 1 ? "wrong" : ""}" onclick="pickSqlPred(1)">B. 筆數維持 1，因為同一使用者在同一主題只能有一筆紀錄</button>
+            </div>
+            ${predHtml}
+            <details class="cmd-details">
+              <summary>展開實測指令與真實輸出</summary>
+              <pre class="code-block">curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
   -d '{"topic":"git","card_id":2,"status":"review"}'
 # 輸出：{"ok": true, "topic": "git", "card_id": 2, "status": "review", "topic_row_count": 2}</pre>
-          </details>
-        `;
-      } else {
-        const showPassed = sqlQuiz === 0 || (sqlQuiz === null && unitMap.unit1);
-        const fb = showPassed ? `
-          <div class="feedback-box feedback-ok">
-            <b>✓ ${sqlQuiz === 0 ? "答對了！已完成 SQL 資料庫與主鍵實戰單元" : "已完成本單元（可重新作答或直接複習題卡）"}</b><br />
-            只要記住「主鍵三欄決定是不是同一筆，<code>status</code> 是可更新的值」，再搭配重啟伺服器讀回的測試，就能守住進度不重複也不遺失！
-            <div style="margin-top:10px;">
-              <button class="btn btn-primary" style="width:100%;" onclick="reviewSqlCards()">👉 複習 SQL 與主鍵題卡（8 題）</button>
+            </details>
+          `;
+        } else {
+          const showPassed = sqlQuiz === 0 || (sqlQuiz === null && unitMap.unit1);
+          const fb = showPassed ? `
+            <div class="feedback-box feedback-ok">
+              <b>✓ ${sqlQuiz === 0 ? "答對了！已完成單元 1（主鍵與去重）" : "已完成單元 1（可重新作答或前往單元 2）"}</b><br />
+              只要記住「主鍵三欄決定是不是同一筆，<code>status</code> 是可更新的值」，再搭配重啟伺服器讀回的測試，就能守住進度不重複也不遺失！
+              <div style="margin-top:10px;display:grid;gap:8px;">
+                <button class="btn btn-primary" style="width:100%;" onclick="selectSqlUnit('unit2')">👉 接著做單元 2：從 SQLite 找出待複習題卡</button>
+                <button class="btn" style="width:100%;" onclick="reviewSqlCards()">🗂 複習 SQL 與主鍵題卡（8 題）</button>
+              </div>
             </div>
-          </div>
-        ` : sqlQuiz !== null ? `
-          <div class="feedback-box feedback-warn">
-            <b>再對照一次主鍵定義：</b><code>PRIMARY KEY (user_id, topic, card_id)</code> 會同時比對這三欄！換了 <code>topic</code> 是新主鍵，三欄全相同才會原地更新。
-          </div>
-        ` : "";
+          ` : sqlQuiz !== null ? `
+            <div class="feedback-box feedback-warn">
+              <b>再對照一次主鍵定義：</b><code>PRIMARY KEY (user_id, topic, card_id)</code> 會同時比對這三欄！換了 <code>topic</code> 是新主鍵，三欄全相同才會原地更新。
+            </div>
+          ` : "";
 
-        body.innerHTML = `
-          <div class="step-label">步驟 5 / 5・實作驗收與隨堂題</div>
-          <div class="step-op">重啟本機伺服器後重新讀取進度，兩張卡仍可讀回：</div>
-          <pre class="code-block"># Ctrl+C 停止後，沿用同一個檔案重啟：
+          body.innerHTML = `
+            <div class="step-label">步驟 5 / 5・實作驗收與隨堂題</div>
+            <div class="step-op">重啟本機伺服器後重新讀取進度，兩張卡仍可讀回：</div>
+            <pre class="code-block"># Ctrl+C 停止後，沿用同一個檔案重啟：
 # python3 backend/study_api.py --db data/sql_lab.db --port 8799
 GET /api/progress?topic=git -> 200
 {"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
-          <div class="step-explain" style="margin-bottom:8px;"><b>隨堂題：</b>如果同一使用者在 <code>sql</code> 主題也標記 <code>card_id = 1</code>，接著又重送一次 <code>git</code> 主題的 <code>card_id = 1</code>，主鍵會怎麼判斷？</div>
-          <div class="choice-list">
-            <button class="choice-btn ${sqlQuiz === 0 ? "correct" : ""}" onclick="pickSqlQuiz(0)">A. ("default", "sql", 1) 新增 1 筆；重送 ("default", "git", 1) 命中既有主鍵只更新原列</button>
-            <button class="choice-btn ${sqlQuiz === 1 ? "wrong" : ""}" onclick="pickSqlQuiz(1)">B. 兩次 card_id 都是 1，所以只會覆蓋成最後寫入的那 1 筆</button>
-            <button class="choice-btn ${sqlQuiz === 2 ? "wrong" : ""}" onclick="pickSqlQuiz(2)">C. 每次送出都會多插一筆，必須靠前端自行過濾重複資料</button>
+            <div class="step-explain" style="margin-bottom:8px;"><b>隨堂題：</b>如果同一使用者在 <code>sql</code> 主題也標記 <code>card_id = 1</code>，接著又重送一次 <code>git</code> 主題的 <code>card_id = 1</code>，主鍵會怎麼判斷？</div>
+            <div class="choice-list">
+              <button class="choice-btn ${sqlQuiz === 0 ? "correct" : ""}" onclick="pickSqlQuiz(0)">A. ("default", "sql", 1) 新增 1 筆；重送 ("default", "git", 1) 命中既有主鍵只更新原列</button>
+              <button class="choice-btn ${sqlQuiz === 1 ? "wrong" : ""}" onclick="pickSqlQuiz(1)">B. 兩次 card_id 都是 1，所以只會覆蓋成最後寫入的那 1 筆</button>
+              <button class="choice-btn ${sqlQuiz === 2 ? "wrong" : ""}" onclick="pickSqlQuiz(2)">C. 每次送出都會多插一筆，必須靠前端自行過濾重複資料</button>
+            </div>
+            ${fb}
+          `;
+        }
+
+        deliv.innerHTML = `
+          <summary>🎯 單元 1 實作交件標準（點此展開完整重跑指令）</summary>
+          <div style="margin-top:8px;">
+            用獨立空白 SQLite 檔 <code>data/sql_lab.db</code> 與獨立埠 <code>8799</code> 實跑（不影響日常 <code>8787</code> 與 <code>study_progress.db</code>），交出兩項證據：<b>重送後筆數仍為 1</b>、<b>重啟伺服器後仍讀得回來</b>。
           </div>
-          ${fb}
+          <pre class="code-block"># 一鍵重跑自動化整合測試（驗證寫入、去重與重啟讀回）
+python3 -m unittest tests/test_sqlite_progress.py -v
+
+# 手動實測：使用獨立空白資料庫啟動本機 API
+rm -f data/sql_lab.db
+python3 backend/study_api.py --db data/sql_lab.db --port 8799
+
+# 另一終端機依序驗證（筆數變化：1 -> 1 -> 1 -> 2）
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"git","card_id":1,"status":"review"}'
+# 第 1 次改成 mastered（筆數仍為 1）
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"git","card_id":1,"status":"mastered"}'
+# 第 2 次重送相同 mastered 請求（冪等重試，筆數仍為 1）
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"git","card_id":1,"status":"mastered"}'
+# 寫入不同 card_id: 2（筆數變成 2）
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"git","card_id":2,"status":"review"}'
+
+# Ctrl+C 停止後，沿用同一個 data/sql_lab.db 重啟（不要 rm）
+python3 backend/study_api.py --db data/sql_lab.db --port 8799
+
+# 再次讀取，確認兩張卡都還在
+curl -s "http://127.0.0.1:8799/api/progress?topic=git"
+# 預期：{"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
+        `;
+      } else {
+        if (sqlStep === 0) {
+          body.innerHTML = `
+            <div class="step-label">步驟 1 / 5・準備三筆測試進度</div>
+            <div class="step-op">先把 Q3、再把 Q1 標為 <code>review</code>，把 Q2 標為 <code>mastered</code></div>
+            <pre class="code-block">GET /api/progress?topic=git -> 200
+{"topic": "git", "items": {"1": "review", "2": "mastered", "3": "review"}}</pre>
+            <div class="step-explain">故意先寫 Q3 再寫 Q1，且混入一筆 <code>mastered</code>，這樣後面就能一次驗證「篩選掉已記住」與「不靠寫入順序也能排成 Q1、Q3」。</div>
+            <details class="cmd-details">
+              <summary>展開完整準備指令（獨立檔 data/sql_lab.db + 獨立埠 8799）</summary>
+              <pre class="code-block"># 終端機 1：若單元 1 的 8799 服務仍在執行，先在原終端機按 Ctrl+C 停止
+# 停止後再清空練習檔並啟動，確認出現 Serving http://127.0.0.1:8799 後才送出請求
+rm -f data/sql_lab.db
+python3 backend/study_api.py --db data/sql_lab.db --port 8799
+
+# 終端機 2：確認新服務啟動成功後，依序寫入 Q3(review)、Q1(review)、Q2(mastered)
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"git","card_id":3,"status":"review"}'
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"git","card_id":1,"status":"review"}'
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"git","card_id":2,"status":"mastered"}'
+
+curl -s "http://127.0.0.1:8799/api/progress?topic=git"</pre>
+            </details>
+          `;
+        } else if (sqlStep === 1) {
+          body.innerHTML = `
+            <div class="step-label">步驟 2 / 5・用 WHERE 篩出待複習列</div>
+            <div class="step-op">加上 <code>WHERE status = 'review'</code> 過濾掉已記住的 Q2</div>
+            <pre class="code-block">SELECT card_id, status
+FROM card_progress
+WHERE user_id = 'default' AND topic = 'git' AND status = 'review';
+
+-- 輸出結果（只留下 Q1 與 Q3，不含 Q2）
+1|review
+3|review</pre>
+            <div class="step-explain"><code>WHERE</code> 在資料庫端就把不符合條件的列濾掉，只留下同一使用者、<code>git</code> 主題且狀態為 <code>review</code> 的兩張卡。</div>
+            <details class="cmd-details">
+              <summary>展開 SQLite 查詢指令</summary>
+              <pre class="code-block">sqlite3 data/sql_lab.db \\
+  "SELECT card_id, status FROM card_progress WHERE user_id='default' AND topic='git' AND status='review';"</pre>
+            </details>
+          `;
+        } else if (sqlStep === 2) {
+          body.innerHTML = `
+            <div class="step-label">步驟 3 / 5・用 ORDER BY 固定顯示順序</div>
+            <div class="step-op">加上 <code>SELECT card_id</code> 與 <code>ORDER BY card_id ASC</code>，對照 API 回應</div>
+            <pre class="code-block">GET /api/progress/review?topic=git -> 200
+{
+  "topic": "git",
+  "review_card_ids": [1, 3],
+  "items": {"1": "review", "2": "mastered", "3": "review"}
+}</pre>
+            <div class="step-explain">即使剛才先寫入 Q3、後寫入 Q1，加上 <code>ORDER BY card_id ASC</code> 後，API 回傳的 <code>review_card_ids</code> 永遠固定是 <code>[1, 3]</code>。</div>
+            <details class="cmd-details">
+              <summary>展開完整指令與 SQL 對照</summary>
+              <pre class="code-block">curl -s "http://127.0.0.1:8799/api/progress/review?topic=git"
+
+sqlite3 data/sql_lab.db \\
+  "SELECT card_id FROM card_progress WHERE user_id='default' AND topic='git' AND status='review' ORDER BY card_id ASC;"
+# 輸出：
+# 1
+# 3</pre>
+            </details>
+          `;
+        } else if (sqlStep === 3) {
+          const predHtml = sqlPred !== null ? `
+            <div class="feedback-box ${sqlPred === 0 ? "feedback-ok" : "feedback-warn"}">
+              <b>${sqlPred === 0 ? "✓ 抓到關鍵原因了！" : "↻ 分開兩次 GET 正是跨分頁狀態打架的元兇！"}</b>
+              兩次分開查詢可能橫跨另一個分頁的提交，導致清單說有 Q1、完整進度卻說 Q1 已記住。<code>backend/study_api.py</code> 在同一個 SQLite 讀取交易（<code>BEGIN</code>）裡一次讀出 <code>review_card_ids</code> 與 <code>items</code>，保證兩項結果對應同一份快照。
+            </div>
+          ` : "";
+          body.innerHTML = `
+            <div class="step-label">步驟 4 / 5・預測卡點（為什麼要一致快照）</div>
+            <div class="hint-box" style="margin-bottom:10px;">🔄 <b>情境切換：</b>假設前端分兩次請求：先查 <code>review_card_ids</code> 拿到 <code>[1, 3]</code>，<b>另一分頁剛好在此時把 Q1 標成 <code>mastered</code></b>，接著前端才查第二次 <code>items</code>。</div>
+            <div class="step-op">分開兩次讀取會發生什麼問題？為什麼要包在同一個讀取交易？</div>
+            <div class="choice-list">
+              <button class="choice-btn ${sqlPred === 0 ? "correct" : ""}" onclick="pickSqlPred(0)">A. 清單與徽章／卡片狀態可能不一致；改用同一個 SQLite 讀取交易一次回傳兩者，才能對應同一份快照</button>
+              <button class="choice-btn ${sqlPred === 1 ? "wrong" : ""}" onclick="pickSqlPred(1)">B. 只要在同一個檔案上查詢，兩次分開 GET 永遠會讀到完全相同的結果</button>
+            </div>
+            ${predHtml}
+            <details class="cmd-details">
+              <summary>查看 study_api.py 單一讀取交易實作</summary>
+              <pre class="code-block">sed -n '73,91p' backend/study_api.py</pre>
+            </details>
+          `;
+        } else {
+          const showPassed = sqlQuiz === 0 || (sqlQuiz === null && unitMap.unit2);
+          const fb = showPassed ? `
+            <div class="feedback-box feedback-ok">
+              <b>✓ ${sqlQuiz === 0 ? "答對了！已完成單元 2（從 SQLite 找出待複習題卡）" : "已完成單元 2（可重新作答或直接複習題卡）"}</b><br />
+              你已經把 <code>WHERE</code> 篩選、<code>ORDER BY</code> 排序、以及單一讀取交易的一致快照全部串進真實 API 了！
+              <div style="margin-top:10px;">
+                <button class="btn btn-primary" style="width:100%;" onclick="reviewSqlCards()">👉 複習 SQL 核心題卡（8 題）</button>
+              </div>
+            </div>
+          ` : sqlQuiz !== null ? `
+            <div class="feedback-box feedback-warn">
+              <b>拆開兩個子句來看：</b><code>WHERE</code> 決定「留下哪些列」，<code>ORDER BY</code> 決定「用什麼順序排出來」；沒有 <code>ORDER BY</code> 時資料庫不保證回傳順序。
+            </div>
+          ` : "";
+
+          body.innerHTML = `
+            <div class="step-label">步驟 5 / 5・實作驗收與隨堂題</div>
+            <div class="step-op">把 Q1 改為 <code>mastered</code>、重啟 8799 後沿用 <code>data/sql_lab.db</code> 再查一次：</div>
+            <pre class="code-block"># 更新 Q1 -> mastered，Ctrl+C 停止並沿用 data/sql_lab.db 重啟後查詢
+GET /api/progress/review?topic=git -> 200
+{
+  "topic": "git",
+  "review_card_ids": [3],
+  "items": {"1": "mastered", "2": "mastered", "3": "review"}
+}</pre>
+            <div class="step-explain" style="margin-bottom:8px;"><b>隨堂題：</b>在 <code>SELECT card_id FROM card_progress WHERE user_id = ? AND topic = ? AND status = 'review' ORDER BY card_id ASC</code> 中，<code>WHERE</code> 與 <code>ORDER BY</code> 各自負責什麼？</div>
+            <div class="choice-list">
+              <button class="choice-btn ${sqlQuiz === 0 ? "correct" : ""}" onclick="pickSqlQuiz(0)">A. WHERE 決定留下哪些符合條件的列；ORDER BY 決定回傳列依 card_id 由小到大排序</button>
+              <button class="choice-btn ${sqlQuiz === 1 ? "wrong" : ""}" onclick="pickSqlQuiz(1)">B. ORDER BY 負責過濾掉 mastered 題卡；WHERE 負責決定顯示順序</button>
+              <button class="choice-btn ${sqlQuiz === 2 ? "wrong" : ""}" onclick="pickSqlQuiz(2)">C. 只要先寫入 Q1 再寫入 Q3 就不用寫 ORDER BY，SQLite 永遠依寫入順序回傳</button>
+            </div>
+            ${fb}
+          `;
+        }
+
+        deliv.innerHTML = `
+          <summary>🎯 單元 2 實作交件標準（點此展開完整重跑指令）</summary>
+          <div style="margin-top:8px;">
+            沿用獨立練習檔 <code>data/sql_lab.db</code> 與獨立埠 <code>8799</code>，交出<b>變更前後兩份 API 回應</b>，並圈出 <code>review_card_ids</code> 與 <code>items</code> 對得上的地方（變更前：<code>[1, 3]</code> 對應 <code>1、3</code> 為 <code>review</code>；變更後重啟：<code>[3]</code> 對應 <code>3</code> 為 <code>review</code> 且 <code>1</code> 保留 <code>mastered</code>）。
+          </div>
+          <pre class="code-block"># 一鍵重跑自動化整合測試（含 WHERE/ORDER BY 與重啟驗證）
+python3 -m unittest tests/test_sqlite_progress.py -v
+
+# 1. 若單元 1 的 8799 服務仍在執行，先在原終端機按 Ctrl+C 停止，再清空練習檔並啟動
+#    （確認看到 Serving http://127.0.0.1:8799 啟動成功後，再送出下方請求）
+rm -f data/sql_lab.db
+python3 backend/study_api.py --db data/sql_lab.db --port 8799
+
+# 2. 依序寫入 Q3(review)、Q1(review)、Q2(mastered)，取得【變更前回應】
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" -d '{"topic":"git","card_id":3,"status":"review"}'
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" -d '{"topic":"git","card_id":1,"status":"review"}'
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" -d '{"topic":"git","card_id":2,"status":"mastered"}'
+curl -s "http://127.0.0.1:8799/api/progress/review?topic=git"
+# 變更前：{"topic": "git", "review_card_ids": [1, 3], "items": {"1": "review", "2": "mastered", "3": "review"}}
+
+# 3. 把 Q1 改為 mastered，Ctrl+C 停止並沿用 data/sql_lab.db 重啟（不要 rm）
+curl -s -X PUT http://127.0.0.1:8799/api/progress \\
+  -H "Content-Type: application/json" -d '{"topic":"git","card_id":1,"status":"mastered"}'
+python3 backend/study_api.py --db data/sql_lab.db --port 8799
+
+# 4. 重啟後再查一次，取得【變更後回應】
+curl -s "http://127.0.0.1:8799/api/progress/review?topic=git"
+# 變更後：{"topic": "git", "review_card_ids": [3], "items": {"1": "mastered", "2": "mastered", "3": "review"}}</pre>
         `;
       }
 
@@ -870,9 +1066,9 @@ GET /api/progress?topic=git -> 200
       showAns = false;
       showHint = false;
       currentIdx = 0;
-      sqlStep = 0;
-      sqlPred = null;
-      sqlQuiz = null;
+      sqlStepMap = { unit1: 0, unit2: 0 };
+      sqlPredMap = { unit1: null, unit2: null };
+      sqlQuizMap = { unit1: null, unit2: null };
       try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(UNIT_STORAGE_KEY); } catch (_) {}
       setCategory("all");
       if (currentMode === "unit") renderSqlUnit();
