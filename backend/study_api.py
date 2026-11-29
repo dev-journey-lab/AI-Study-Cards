@@ -70,6 +70,27 @@ def read_progress(db_path: Path, user_id: str, topic: str) -> dict[str, str]:
     return {str(card_id): status for card_id, status in rows}
 
 
+def read_review_snapshot(db_path: Path, user_id: str, topic: str) -> tuple[list[int], dict[str, str]]:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("BEGIN")
+        review_rows = conn.execute(
+            """
+            SELECT card_id
+            FROM card_progress
+            WHERE user_id = ? AND topic = ? AND status = 'review'
+            ORDER BY card_id ASC
+            """,
+            (user_id, topic),
+        ).fetchall()
+        all_rows = conn.execute(
+            "SELECT card_id, status FROM card_progress WHERE user_id = ? AND topic = ? ORDER BY card_id ASC",
+            (user_id, topic),
+        ).fetchall()
+    review_ids = [int(card_id) for (card_id,) in review_rows]
+    items = {str(card_id): status for card_id, status in all_rows}
+    return review_ids, items
+
+
 def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -112,6 +133,17 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                 topic = topics[0]
                 items = read_progress(db_path, "default", topic)
                 self._send_json(200, {"topic": topic, "items": items})
+                return
+
+            if path == "/api/progress/review":
+                qs = parse_qs(parsed.query)
+                topics = qs.get("topic")
+                if not topics or len(topics) != 1 or topics[0] not in ALLOWED_TOPICS:
+                    self._send_json(400, {"code": "INVALID_TOPIC", "message": "topic is invalid"})
+                    return
+                topic = topics[0]
+                review_ids, items = read_review_snapshot(db_path, "default", topic)
+                self._send_json(200, {"topic": topic, "review_card_ids": review_ids, "items": items})
                 return
 
             # Serve whitelisted static .html files only
