@@ -1003,6 +1003,10 @@
     let apiSyncReady = (location.protocol !== "http:" && location.protocol !== "https:");
     let apiQueue = Promise.resolve();
     let initialSyncPromise = Promise.resolve();
+    let reviewCardIds = null;
+    let reviewLoading = false;
+    let reviewLoadError = false;
+    let reviewFetchSeq = 0;
 
     function setSyncControlsDisabled(disabled) {
       ["btn-mark-review", "btn-mark-mastered", "btn-reset"].forEach(id => {
@@ -1096,9 +1100,60 @@
         apiSyncReady = allowOperations;
         setSyncControlsDisabled(!allowOperations);
         updateBadges();
-        if (currentMode === "flashcard") renderCard();
-        if (currentMode === "list") renderList();
+        if (allowOperations && apiSyncEnabled && currentCat === "review") {
+          fetchReviewCardIds();
+        } else {
+          if (currentMode === "flashcard") renderCard();
+          if (currentMode === "list") renderList();
+        }
       }
+    }
+
+    async function fetchReviewCardIds() {
+      if (!apiSyncEnabled) return null;
+      const seq = ++reviewFetchSeq;
+      reviewLoading = true;
+      reviewLoadError = false;
+      if (currentMode === "flashcard") renderCard();
+      if (currentMode === "list") renderList();
+      await apiQueue;
+      if (seq !== reviewFetchSeq || !apiSyncEnabled) return null;
+      try {
+        const res = await fetch("/api/progress/review?topic=git", { headers: { Accept: "application/json" } });
+        if (seq !== reviewFetchSeq) return null;
+        if (!res.ok) {
+          reviewCardIds = null;
+          reviewLoading = false;
+          reviewLoadError = true;
+          setSyncBanner(`⚠️ 無法讀取待複習題卡（HTTP ${res.status}），請稍後重試。`, "error", false);
+        } else {
+          const data = await res.json();
+          if (seq !== reviewFetchSeq) return null;
+          const ids = data && Array.isArray(data.review_card_ids) ? data.review_card_ids : null;
+          const validIds = ids !== null && ids.every(id => typeof id === "number" && Number.isInteger(id));
+          if (!validIds) {
+            reviewCardIds = null;
+            reviewLoading = false;
+            reviewLoadError = true;
+            setSyncBanner("⚠️ 待複習清單格式異常，請稍後重試。", "error", false);
+          } else {
+            reviewCardIds = ids;
+            reviewLoading = false;
+            reviewLoadError = false;
+            setSyncBanner("", "info", false);
+          }
+        }
+      } catch (_) {
+        if (seq !== reviewFetchSeq) return null;
+        reviewCardIds = null;
+        reviewLoading = false;
+        reviewLoadError = true;
+        setSyncBanner("⚠️ 無法連線到進度伺服器，待複習題卡讀取失敗，請稍後重試。", "error", false);
+      }
+      updateBadges();
+      if (currentMode === "flashcard") renderCard();
+      if (currentMode === "list") renderList();
+      return reviewCardIds;
     }
 
     function saveCardStatus(cardId, state) {
@@ -1143,7 +1198,14 @@
       if (currentCat === "unit2") return CARDS.filter(c => [4, 5].includes(c.id));
       if (currentCat === "unit3") return CARDS.filter(c => [6, 9].includes(c.id));
       if (currentCat === "unit4") return CARDS.filter(c => [7, 8, 10].includes(c.id));
-      if (currentCat === "review") return CARDS.filter(c => statusMap[c.id] === "review");
+      if (currentCat === "review") {
+        if (apiSyncEnabled) {
+          if (reviewLoading || reviewLoadError || !Array.isArray(reviewCardIds)) return [];
+          const cardById = new Map(CARDS.map(c => [c.id, c]));
+          return reviewCardIds.map(id => cardById.get(id)).filter(Boolean);
+        }
+        return CARDS.filter(c => statusMap[c.id] === "review");
+      }
       return CARDS.filter(c => c.cat === currentCat);
     }
 
@@ -1186,8 +1248,15 @@
       ["all", "unit1", "unit2", "unit3", "unit4", "core", "branch", "rescue", "review"].forEach(c => {
         document.getElementById(`cat-${c}`).classList.toggle("active", c === cat);
       });
+      if (cat === "review" && apiSyncEnabled) {
+        return fetchReviewCardIds();
+      }
+      reviewFetchSeq++;
+      reviewLoading = false;
+      reviewLoadError = false;
       if (currentMode === "flashcard") renderCard();
       if (currentMode === "list") renderList();
+      return Promise.resolve(null);
     }
 
     function selectUnit(unitId) {
@@ -1756,8 +1825,14 @@ Your branch is up to date with 'origin/main'.</pre>
 
       if (list.length === 0) {
         document.getElementById("c-index").textContent = "0 / 0";
-        document.getElementById("c-cat").textContent = "無題目";
-        document.getElementById("c-question").textContent = "目前「待複習」沒有題目！請點選上方「全部 (10)」繼續練習。";
+        document.getElementById("c-cat").textContent = currentCat === "review" ? "待複習" : "無題目";
+        let emptyMsg = "目前此分類沒有題目。";
+        if (currentCat === "review") {
+          if (apiSyncEnabled && reviewLoading) emptyMsg = "⏳ 正在讀取待複習題卡…";
+          else if (apiSyncEnabled && reviewLoadError) emptyMsg = "⚠️ 無法讀取待複習題卡，請稍後重試。";
+          else emptyMsg = "目前沒有待複習題卡";
+        }
+        document.getElementById("c-question").textContent = emptyMsg;
         document.getElementById("c-hint").classList.add("hidden");
         document.getElementById("c-reveal").classList.add("hidden");
         document.getElementById("c-answer").classList.add("hidden");
@@ -1851,6 +1926,9 @@ Your branch is up to date with 'origin/main'.</pre>
         if (currentMode === "list") renderList();
         return false;
       }
+      if (apiSyncEnabled && currentCat === "review") {
+        await fetchReviewCardIds();
+      }
       updateBadges();
       const currentList = getFiltered();
       const stillOnSameCard =
@@ -1862,6 +1940,10 @@ Your branch is up to date with 'origin/main'.</pre>
       if (state === "mastered" && stillOnSameCard) {
         nextCard();
       } else {
+        if (currentCat === "review" && !stillOnSameCard) {
+          showAns = false;
+          showHint = false;
+        }
         if (currentMode === "flashcard") renderCard();
         if (currentMode === "list") renderList();
       }
@@ -1874,7 +1956,13 @@ Your branch is up to date with 'origin/main'.</pre>
       updateBadges();
 
       if (list.length === 0) {
-        box.innerHTML = `<div class="card">目前此分類沒有題目。</div>`;
+        let emptyMsg = "目前此分類沒有題目。";
+        if (currentCat === "review") {
+          if (apiSyncEnabled && reviewLoading) emptyMsg = "⏳ 正在讀取待複習題卡…";
+          else if (apiSyncEnabled && reviewLoadError) emptyMsg = "⚠️ 無法讀取待複習題卡，請稍後重試。";
+          else emptyMsg = "目前沒有待複習題卡";
+        }
+        box.innerHTML = `<div class="card">${emptyMsg}</div>`;
         return;
       }
 
@@ -1956,6 +2044,10 @@ Your branch is up to date with 'origin/main'.</pre>
       statusMap = {};
       unitMap = {};
       listOpenMap = {};
+      reviewCardIds = [];
+      reviewLoading = false;
+      reviewLoadError = false;
+      reviewFetchSeq++;
       showAns = false;
       showHint = false;
       currentIdx = 0;

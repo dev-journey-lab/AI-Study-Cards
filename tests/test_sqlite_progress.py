@@ -113,6 +113,62 @@ class TestSqliteProgressSlice(unittest.TestCase):
         self.assertEqual(args.db, Path("data/sql_lab.db"))
         self.assertEqual(args.port, 8799)
 
+    def test_review_query_where_order_and_empty_state(self):
+        srv1, t1, base1 = self._start_server()
+        try:
+            # Write Q3 review, Q1 review, Q2 mastered, plus another topic's review card
+            for payload in (
+                {"topic": "git", "card_id": 3, "status": "review"},
+                {"topic": "git", "card_id": 1, "status": "review"},
+                {"topic": "git", "card_id": 2, "status": "mastered"},
+                {"topic": "sql", "card_id": 5, "status": "review"},
+            ):
+                code, _ = http_json(f"{base1}/api/progress", method="PUT", payload=payload)
+                self.assertEqual(code, 200)
+
+            # Must filter topic='git' & status='review' and sort card_id ASC -> [1, 3]
+            code, rev = http_json(f"{base1}/api/progress/review?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(rev, {"topic": "git", "review_card_ids": [1, 3]})
+
+            # Invalid/missing topic -> 400
+            for bad_url in (
+                f"{base1}/api/progress/review?topic=unknown",
+                f"{base1}/api/progress/review",
+            ):
+                code, _ = http_json(bad_url)
+                self.assertEqual(code, 400)
+
+            # Change Q1 to mastered -> only [3] left
+            code, _ = http_json(
+                f"{base1}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "mastered"},
+            )
+            self.assertEqual(code, 200)
+        finally:
+            self._stop_server(srv1, t1)
+
+        # Restart server -> still only [3]
+        srv2, t2, base2 = self._start_server()
+        try:
+            code, after_restart = http_json(f"{base2}/api/progress/review?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(after_restart, {"topic": "git", "review_card_ids": [3]})
+
+            # Change Q3 to mastered -> empty review list []
+            code, _ = http_json(
+                f"{base2}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 3, "status": "mastered"},
+            )
+            self.assertEqual(code, 200)
+            code, empty_rev = http_json(f"{base2}/api/progress/review?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(empty_rev, {"topic": "git", "review_card_ids": []})
+        finally:
+            self._stop_server(srv2, t2)
+
 
 if __name__ == "__main__":
     unittest.main()

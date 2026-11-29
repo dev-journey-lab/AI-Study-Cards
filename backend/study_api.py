@@ -70,6 +70,20 @@ def read_progress(db_path: Path, user_id: str, topic: str) -> dict[str, str]:
     return {str(card_id): status for card_id, status in rows}
 
 
+def read_review_card_ids(db_path: Path, user_id: str, topic: str) -> list[int]:
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT card_id
+            FROM card_progress
+            WHERE user_id = ? AND topic = ? AND status = 'review'
+            ORDER BY card_id ASC
+            """,
+            (user_id, topic),
+        ).fetchall()
+    return [int(card_id) for (card_id,) in rows]
+
+
 def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -112,6 +126,17 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                 topic = topics[0]
                 items = read_progress(db_path, "default", topic)
                 self._send_json(200, {"topic": topic, "items": items})
+                return
+
+            if path == "/api/progress/review":
+                qs = parse_qs(parsed.query)
+                topics = qs.get("topic")
+                if not topics or len(topics) != 1 or topics[0] not in ALLOWED_TOPICS:
+                    self._send_json(400, {"code": "INVALID_TOPIC", "message": "topic is invalid"})
+                    return
+                topic = topics[0]
+                review_ids = read_review_card_ids(db_path, "default", topic)
+                self._send_json(200, {"topic": topic, "review_card_ids": review_ids})
                 return
 
             # Serve whitelisted static .html files only

@@ -91,6 +91,7 @@ function createHarness({ fetchImpl, initialStorage = {}, confirmResult = true })
     JSON,
     Object,
     Array,
+    Map,
     Number,
     String,
     Boolean,
@@ -110,6 +111,7 @@ function createHarness({ fetchImpl, initialStorage = {}, confirmResult = true })
 globalThis.__test = {
   getStatusMap: () => JSON.parse(JSON.stringify(statusMap)),
   getCurrentIdx: () => currentIdx,
+  getFilteredIds: () => JSON.parse(JSON.stringify(getFiltered().map((c) => c.id))),
   getInitialSyncPromise: () => initialSyncPromise,
   retrySyncProgress,
   markStatus,
@@ -402,6 +404,113 @@ async function testNullItemsPayloadPreservesCacheAndAllowsRetry() {
   assert.deepEqual(h.api.getStatusMap(), { "1": "mastered", "2": "review" });
 }
 
+async function testReviewTabUsesApiOrderAndUpdatesOnMastered() {
+  const db = { "3": "review", "1": "review", "2": "mastered" };
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: { ...db } });
+      }
+      if (method === "GET" && url === "/api/progress/review?topic=git") {
+        const ids = Object.entries(db)
+          .filter(([, st]) => st === "review")
+          .map(([id]) => Number(id))
+          .sort((a, b) => a - b);
+        return jsonResponse(200, { topic: "git", review_card_ids: ids });
+      }
+      if (method === "PUT" && url === "/api/progress") {
+        const payload = JSON.parse(opts.body);
+        db[String(payload.card_id)] = payload.status;
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("list");
+  await h.api.setCategory("review");
+
+  // Must display Q1 then Q3 (sorted ASC, excluding Q2 mastered)
+  assert.deepEqual(h.api.getFilteredIds(), [1, 3]);
+  const listHtml = h.getEl("list-container").innerHTML;
+  assert.ok(listHtml.indexOf("Q1") !== -1 && listHtml.indexOf("Q3") !== -1);
+  assert.ok(listHtml.indexOf("Q1") < listHtml.indexOf("Q3"));
+  assert.equal(listHtml.indexOf("Q2"), -1);
+
+  // Mark Q1 as mastered in flashcard mode -> only Q3 remains
+  h.api.switchMode("flashcard");
+  assert.equal(h.getEl("c-index").textContent, "Q1 (1/2)");
+  const ok1 = await h.api.markStatus("mastered");
+  assert.equal(ok1, true);
+  assert.deepEqual(h.api.getFilteredIds(), [3]);
+  assert.equal(h.getEl("c-index").textContent, "Q3 (1/1)");
+
+  // Mark Q3 as mastered -> empty state message in both flashcard and list modes
+  const ok3 = await h.api.markStatus("mastered");
+  assert.equal(ok3, true);
+  assert.deepEqual(h.api.getFilteredIds(), []);
+  assert.equal(h.getEl("c-question").textContent, "目前沒有待複習題卡");
+  h.api.switchMode("list");
+  assert.match(h.getEl("list-container").innerHTML, /目前沒有待複習題卡/);
+}
+
+async function testReviewApiErrorShowsErrorNotEmpty() {
+  let reviewResponse = jsonResponse(500, { error: "boom" });
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: { "1": "review" } });
+      }
+      if (method === "GET" && url === "/api/progress/review?topic=git") {
+        return reviewResponse;
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+  await h.api.setCategory("review");
+
+  assert.equal(h.getEl("c-question").textContent, "⚠️ 無法讀取待複習題卡，請稍後重試。");
+  assert.equal(h.getEl("sync-status-banner").classList.contains("sync-banner-error"), true);
+
+  // Malformed payload {"review_card_ids": null} must also report error instead of empty
+  reviewResponse = jsonResponse(200, { topic: "git", review_card_ids: null });
+  await h.api.setCategory("review");
+  assert.equal(h.getEl("c-question").textContent, "⚠️ 無法讀取待複習題卡，請稍後重試。");
+}
+
+async function testStaticModeReviewUsesLocalStorageAndShowsEmptyMsg() {
+  const requests = [];
+  const h = createHarness({
+    initialStorage: {
+      agy_git_flashcards_v1: JSON.stringify({ "3": "review", "1": "review", "2": "mastered" }),
+    },
+    fetchImpl: async (url, opts = {}) => {
+      requests.push({ method: (opts.method || "GET").toUpperCase(), url });
+      return jsonResponse(404, { error: "not found" });
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+  await h.api.setCategory("review");
+
+  // Static mode must NOT call /api/progress/review and must use localStorage
+  assert.equal(requests.length, 1);
+  assert.deepEqual(h.api.getFilteredIds(), [1, 3]);
+
+  // Mark both mastered locally -> shows empty message
+  await h.api.markStatus("mastered");
+  await h.api.markStatus("mastered");
+  assert.deepEqual(h.api.getFilteredIds(), []);
+  assert.equal(h.getEl("c-question").textContent, "目前沒有待複習題卡");
+}
+
 await testInitialSyncBlocksEarlyClick();
 await testPutAndDeleteErrorsNotSilentlyCommitted();
 await testPutFollowedImmediatelyByDeleteIsSerialized();
@@ -409,4 +518,7 @@ await testStaticFallback404KeepsLocalStorageWorking();
 await testInitialGet500PausesMutationsUntilRetrySucceeds();
 await testNoDoubleAdvanceWhenUserNavigatesDuringSave();
 await testNullItemsPayloadPreservesCacheAndAllowsRetry();
-console.log("git_frontend_sync: 7/7 scenarios passed");
+await testReviewTabUsesApiOrderAndUpdatesOnMastered();
+await testReviewApiErrorShowsErrorNotEmpty();
+await testStaticModeReviewUsesLocalStorageAndShowsEmptyMsg();
+console.log("git_frontend_sync: 10/10 scenarios passed");
