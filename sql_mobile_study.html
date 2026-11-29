@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>SQL 資料庫與主鍵實戰 — 手機隨身學習冊</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --card-alt: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #0891b2;
+      --primary-fg: #ffffff;
+      --primary-soft: #cffafe;
+      --success: #16a34a;
+      --success-soft: #dcfce7;
+      --warning: #d97706;
+      --warning-soft: #fef3c7;
+      --code-bg: #1e293b;
+      --code-fg: #e2e8f0;
+      --shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --card-alt: #334155;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --primary: #22d3ee;
+        --primary-fg: #0f172a;
+        --primary-soft: rgba(34, 211, 238, 0.2);
+        --success: #22c55e;
+        --success-soft: rgba(34, 197, 94, 0.2);
+        --warning: #f59e0b;
+        --warning-soft: rgba(245, 158, 11, 0.2);
+        --code-bg: #020617;
+        --code-fg: #e2e8f0;
+        --shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-alt: #334155;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #22d3ee;
+      --primary-fg: #0f172a;
+      --primary-soft: rgba(34, 211, 238, 0.2);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.2);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.2);
+      --code-bg: #020617;
+      --code-fg: #e2e8f0;
+      --shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      padding: env(safe-area-inset-top, 12px) 14px env(safe-area-inset-bottom, 84px) 14px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Helvetica Neue", sans-serif;
+      font-size: 16px;
+      line-height: 1.55;
+    }
+
+    .container { max-width: 600px; margin: 0 auto; }
+
+    .header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 12px 0 10px 0; border-bottom: 1px solid var(--border); margin-bottom: 12px;
+    }
+    .header-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .back-btn {
+      text-decoration: none; background: var(--card); border: 1px solid var(--border);
+      color: var(--text); border-radius: 8px; padding: 5px 9px; font-size: 13px; font-weight: 600; white-space: nowrap;
+    }
+    .title { font-size: 17px; font-weight: 700; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .badge-progress {
+      font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 999px;
+      background: var(--primary-soft); color: var(--primary); white-space: nowrap;
+    }
+    .icon-btn {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      border-radius: 8px; padding: 6px 9px; font-size: 13px; cursor: pointer;
+    }
+
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+      background: var(--card-alt); padding: 4px; border-radius: 12px; margin-bottom: 12px;
+    }
+    .tab-btn {
+      border: none; background: transparent; color: var(--muted);
+      font-size: 13px; font-weight: 600; padding: 9px 2px; border-radius: 9px; cursor: pointer; white-space: nowrap;
+    }
+    .tab-btn.active { background: var(--card); color: var(--primary); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
+
+    .cat-bar { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 12px; scrollbar-width: none; }
+    .cat-bar::-webkit-scrollbar { display: none; }
+    .cat-pill {
+      white-space: nowrap; border: 1px solid var(--border); background: var(--card); color: var(--muted);
+      padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .cat-pill.active { border-color: var(--primary); background: var(--primary); color: var(--primary-fg); }
+
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px 16px; box-shadow: var(--shadow); margin-bottom: 14px;
+    }
+    .card-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
+    .meta-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .q-num { font-size: 12px; font-weight: 700; color: var(--primary); background: var(--primary-soft); padding: 3px 8px; border-radius: 6px; }
+    .q-cat { font-size: 12px; color: var(--muted); background: var(--card-alt); padding: 3px 8px; border-radius: 6px; }
+    .status-tag { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; }
+    .status-mastered { background: var(--success-soft); color: var(--success); }
+    .status-review { background: var(--warning-soft); color: var(--warning); }
+
+    .question-text { font-size: 18px; font-weight: 700; line-height: 1.45; margin-bottom: 12px; }
+    .hint-box {
+      background: var(--card-alt); border-left: 3px solid var(--primary);
+      padding: 10px 12px; border-radius: 0 8px 8px 0; font-size: 14px; color: var(--muted); margin-bottom: 12px;
+    }
+    .reveal-box {
+      border: 1.5px dashed var(--border); border-radius: 12px; padding: 26px 16px;
+      text-align: center; cursor: pointer; background: var(--card-alt); margin-top: 8px;
+    }
+    .reveal-title { font-size: 16px; font-weight: 700; color: var(--primary); margin-bottom: 4px; }
+    .reveal-sub { font-size: 13px; color: var(--muted); }
+
+    .answer-box { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 8px; }
+    .answer-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px; font-size: 14px; font-weight: 700; color: var(--primary);
+    }
+    .answer-point { margin-bottom: 10px; font-size: 15px; }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em;
+      background: var(--card-alt); padding: 2px 5px; border-radius: 4px;
+    }
+    pre.code-block {
+      background: var(--code-bg); color: var(--code-fg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px; line-height: 1.45; padding: 12px; border-radius: 10px;
+      overflow-x: auto; margin: 10px 0 0 0;
+    }
+
+    .action-grid { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .grade-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      font-size: 15px; font-weight: 600; padding: 12px 10px; border-radius: 12px; cursor: pointer; text-align: center;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .btn-success { background: var(--success-soft); color: var(--success); border-color: transparent; }
+    .btn-warning { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
+
+    .list-item {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px; margin-bottom: 10px; box-shadow: var(--shadow);
+    }
+    .list-q-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; cursor: pointer; }
+    .list-q-title { font-size: 16px; font-weight: 700; margin-top: 6px; }
+
+    .swipe-tip { text-align: center; font-size: 12px; color: var(--muted); margin-top: 10px; }
+    .hidden { display: none !important; }
+
+    .unit-goal {
+      background: var(--primary-soft); color: var(--text);
+      border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-top: 8px;
+    }
+    .step-pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; scrollbar-width: none; }
+    .step-pills::-webkit-scrollbar { display: none; }
+    .step-pill {
+      white-space: nowrap; border: 1px solid var(--border); background: var(--card-alt);
+      color: var(--muted); padding: 6px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .step-pill.active { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .step-pill.done { background: var(--success-soft); border-color: transparent; color: var(--success); }
+    .step-label { font-size: 13px; font-weight: 700; color: var(--primary); margin-bottom: 6px; }
+    .step-op { font-size: 17px; font-weight: 700; margin-bottom: 8px; line-height: 1.4; }
+    .step-explain { margin-top: 12px; font-size: 15px; line-height: 1.55; }
+
+    .cmd-details {
+      margin-top: 12px; background: var(--card-alt); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 12px; font-size: 13px;
+    }
+    .cmd-details summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+
+    .choice-list { display: grid; gap: 8px; margin-top: 12px; }
+    .choice-btn {
+      width: 100%; text-align: left; border: 1px solid var(--border); background: var(--card-alt);
+      color: var(--text); font-size: 14px; font-weight: 600; padding: 12px 14px;
+      border-radius: 12px; cursor: pointer; line-height: 1.45;
+    }
+    .choice-btn.correct { background: var(--success-soft); border-color: var(--success); color: var(--text); }
+    .choice-btn.wrong { background: var(--warning-soft); border-color: var(--warning); color: var(--text); }
+
+    .feedback-box { margin-top: 12px; padding: 12px 14px; border-radius: 12px; font-size: 14px; line-height: 1.55; }
+    .feedback-ok { background: var(--success-soft); border: 1px solid var(--success); }
+    .feedback-warn { background: var(--warning-soft); border: 1px solid var(--warning); }
+
+    .step-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+    table.cmp-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    table.cmp-table th, table.cmp-table td { border: 1px solid var(--border); padding: 7px 8px; text-align: left; }
+    table.cmp-table th { background: var(--card-alt); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="header-left">
+        <a href="index.html" class="back-btn">← 目錄</a>
+        <h1 class="title">🗄️ SQL 資料庫與主鍵實戰</h1>
+      </div>
+      <div class="header-actions">
+        <span id="progress-badge" class="badge-progress">已記住 0 / 8</span>
+        <button onclick="toggleTheme()" class="icon-btn" title="切換深淺色">🌓</button>
+        <button onclick="resetAll()" class="icon-btn" title="重置進度">重置</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button id="tab-unit" class="tab-btn active" onclick="switchMode('unit')">📖 單元教學</button>
+      <button id="tab-flashcard" class="tab-btn" onclick="switchMode('flashcard')">🗂 單卡測驗</button>
+      <button id="tab-list" class="tab-btn" onclick="switchMode('list')">📋 題庫全覽</button>
+      <button id="tab-arch" class="tab-btn" onclick="switchMode('arch')">🏗 流程總覽</button>
+    </div>
+
+    <div id="cat-bar" class="cat-bar hidden">
+      <button id="cat-all" class="cat-pill active" onclick="setCategory('all')">全部 (8)</button>
+      <button id="cat-schema" class="cat-pill" onclick="setCategory('schema')">主鍵與約束 (3)</button>
+      <button id="cat-upsert" class="cat-pill" onclick="setCategory('upsert')">寫入與去重 (3)</button>
+      <button id="cat-persist" class="cat-pill" onclick="setCategory('persist')">持久化與驗證 (2)</button>
+      <button id="cat-review" class="cat-pill" onclick="setCategory('review')">待複習 (0)</button>
+    </div>
+
+    <!-- VIEW 0: Interactive Unit -->
+    <div id="view-unit">
+      <div class="card">
+        <div class="card-meta">
+          <div class="meta-left">
+            <span class="q-num">階段 2・實戰單元 1 / 1</span>
+            <span class="q-cat">SQLite 真實資料表・5～8 分鐘</span>
+            <span id="unit-status-tag" class="status-tag hidden"></span>
+          </div>
+          <span id="unit-summary-badge" class="q-cat">學完 0 / 1 單元</span>
+        </div>
+        <div class="question-text" style="margin-bottom:6px;">同一張卡標記兩次，為什麼資料庫只有一筆？</div>
+        <div class="unit-goal">
+          <b>核心原理：</b><code>(user_id, topic, card_id)</code> 定義哪幾次操作屬於同一筆進度，<code>status</code> 則是這筆進度可以更新的值。
+        </div>
+      </div>
+
+      <div class="card">
+        <div id="sql-step-pills" class="step-pills"></div>
+        <div id="sql-body"></div>
+        <div class="step-nav">
+          <button id="btn-sql-prev" class="btn" onclick="prevSqlStep()">← 上一步</button>
+          <button id="btn-sql-next" class="btn btn-primary" onclick="nextSqlStep()">下一步 →</button>
+        </div>
+        <details class="cmd-details">
+          <summary>🎯 本單元實作交件標準（點此展開完整重跑指令）</summary>
+          <div style="margin-top:8px;">
+            用專案內的真實 SQLite 後端與整合測試，交出兩項證據：<b>重送後筆數仍為 1</b>、<b>重啟伺服器後仍讀得回來</b>。
+          </div>
+          <pre class="code-block"># 一鍵重跑自動化整合測試（驗證寫入、去重與重啟讀回）
+python3 -m unittest tests/test_sqlite_progress.py -v
+
+# 手動實測：啟動本機 API
+python3 backend/study_api.py
+
+# 另一終端機依序驗證（重送 Q1 筆數仍為 1，寫 Q2 變成 2）
+curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":1,"status":"review"}'
+curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":1,"status":"mastered"}'
+curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":2,"status":"review"}'
+
+# Ctrl+C 停止並重啟 study_api.py 後，再次讀取
+curl -s "http://127.0.0.1:8787/api/progress?topic=git"
+# 預期：{"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
+        </details>
+      </div>
+    </div>
+
+    <!-- VIEW 1: Flashcards -->
+    <div id="view-flashcard" class="hidden">
+      <div id="touch-card" class="card">
+        <div class="card-meta">
+          <div class="meta-left">
+            <span id="c-index" class="q-num">Q1 (1/8)</span>
+            <span id="c-cat" class="q-cat">主鍵與約束</span>
+            <span id="c-status" class="status-tag hidden"></span>
+          </div>
+          <button id="btn-hint" class="icon-btn" onclick="toggleHint()">💡 提示</button>
+        </div>
+
+        <div id="c-question" class="question-text"></div>
+        <div id="c-hint" class="hint-box hidden"></div>
+
+        <div id="c-reveal" class="reveal-box" onclick="toggleAnswer()">
+          <div class="reveal-title">🔒 答案已隱藏（先在腦中回想）</div>
+          <div class="reveal-sub">點一下這裡打開答案</div>
+        </div>
+
+        <div id="c-answer" class="answer-box hidden">
+          <div class="answer-header">
+            <span>✓ 標準解析與記憶重點</span>
+            <span onclick="toggleAnswer()" style="color:var(--muted);font-weight:500;text-decoration:underline;cursor:pointer;">收起答案</span>
+          </div>
+          <div id="c-answer-points"></div>
+          <pre id="c-code" class="code-block hidden"></pre>
+        </div>
+      </div>
+
+      <div class="action-grid">
+        <button class="btn" onclick="prevCard()">← 上一題</button>
+        <button id="btn-main-toggle" class="btn btn-primary" onclick="toggleAnswer()">👁 打開答案</button>
+        <button class="btn" onclick="nextCard()">下一題 →</button>
+      </div>
+
+      <div class="grade-grid">
+        <button class="btn btn-warning" onclick="markStatus('review')">↻ 待複習</button>
+        <button class="btn btn-success" onclick="markStatus('mastered')">✓ 已記住（下一題）</button>
+      </div>
+
+      <div class="swipe-tip">💡 支援手機左右滑動換題・進度自動儲存於瀏覽器</div>
+    </div>
+
+    <!-- VIEW 2: List -->
+    <div id="view-list" class="hidden">
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px;">
+        <button class="icon-btn" onclick="toggleAllList(false)">🙈 全部隱藏</button>
+        <button class="icon-btn" onclick="toggleAllList(true)">👁 全部打開</button>
+      </div>
+      <div id="list-container"></div>
+    </div>
+
+    <!-- VIEW 3: Architecture -->
+    <div id="view-arch" class="hidden">
+      <div class="card">
+        <div class="q-num" style="display:inline-block;margin-bottom:8px;">1. 標記已記住 → SQLite 寫入與去重流程</div>
+        <div class="question-text" style="font-size:16px;">複合主鍵決定「是否同一筆」，Upsert 決定「新增或改寫」</div>
+        <pre class="code-block">瀏覽器點「已記住」
+   │ PUT /api/progress
+   │ {"topic":"git","card_id":1,"status":"mastered"}
+   ▼
+後端白名單檢查（topic / card_id / status）
+   ▼
+SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
+   ├─ 查無此三欄組合 ──▶ INSERT 新增 1 筆
+   └─ 已有此三欄組合 ──▶ ON CONFLICT DO UPDATE 改寫 status 與 updated_at
+   ▼
+寫入磁碟 data/study_progress.db（重啟伺服器後仍可 GET 讀回）</pre>
+      </div>
+
+      <div class="card">
+        <div class="q-num" style="display:inline-block;margin-bottom:8px;">2. 三種常見寫入寫法比較</div>
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th>寫法</th>
+              <th>重複送同一張卡時</th>
+              <th>適用情境</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>無主鍵直接 <code>INSERT</code></td>
+              <td>會一直多出重複列</td>
+              <td>事件日誌（只追加不改寫）</td>
+            </tr>
+            <tr>
+              <td>有主鍵但只寫 <code>INSERT</code></td>
+              <td>第二次直接報 <code>UNIQUE constraint failed</code></td>
+              <td>明確不允許重複建立的資源</td>
+            </tr>
+            <tr>
+              <td>主鍵 + <code>ON CONFLICT DO UPDATE</code></td>
+              <td>沒有就新增、有了就更新，筆數固定</td>
+              <td>學習進度、使用者偏好設定（冪等更新）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CARDS = [
+      {
+        id: 1,
+        cat: "schema",
+        catName: "主鍵與約束",
+        q: "為什麼 card_progress 要用複合主鍵 PRIMARY KEY (user_id, topic, card_id)，而不是只用 card_id 當主鍵？",
+        hint: "不同主題都有 Q1，多人使用時不同人也各自有自己的 Git Q1 進度。",
+        ans: [
+          "• <b>只用 <code>card_id</code> 會互相覆蓋</b>：<code>git</code> 和 <code>sql</code> 都有 <code>card_id = 1</code>，如果只拿 <code>card_id</code> 當主鍵，標記 SQL Q1 就會蓋掉 Git Q1。",
+          "• <b>三欄合起來才是唯一身分</b>：<code>(user_id, topic, card_id)</code> 精準定義「哪一位使用者、在哪個主題、的哪一張卡」最多只會有一筆目前狀態。"
+        ],
+        code: "PRIMARY KEY (user_id, topic, card_id)"
+      },
+      {
+        id: 2,
+        cat: "schema",
+        catName: "主鍵與約束",
+        q: "建表時寫了 CHECK (status IN ('mastered', 'review'))，後端程式碼也做白名單檢查，為什麼兩邊都要守？",
+        hint: "程式可能有新入口或手動腳本直接連資料庫，不能只靠單一層防線。",
+        ans: [
+          "• <b>後端驗證給友善錯誤</b>：API 層先擋下無效值（例如 <code>\"deleted\"</code>），能直接回傳明確的 <code>400 INVALID_STATUS</code> 給前端。",
+          "• <b>資料庫 CHECK 是最後防線</b>：就算日後有別支腳本、migration 或管理指令直接操作 SQLite，資料庫本身仍會拒絕非法狀態，守住資料一致性。"
+        ],
+        code: "status TEXT NOT NULL CHECK (status IN ('mastered', 'review'))"
+      },
+      {
+        id: 3,
+        cat: "schema",
+        catName: "主鍵與約束",
+        q: "在 card_progress 裡，為什麼 status 和 updated_at 不放進 PRIMARY KEY？",
+        hint: "主鍵用來「找同一筆」，非主鍵欄位用來存放「會變動的值」。",
+        ans: [
+          "• <b>放進主鍵會失去去重效果</b>：如果把 <code>status</code> 也放進主鍵，同張卡先標 <code>review</code> 再標 <code>mastered</code> 就會變成兩筆互相矛盾的紀錄。",
+          "• <b>切分原則</b>：會決定「這是不是同一張卡的進度」的欄位放主鍵；會隨操作改變的 <code>status</code> 與 <code>updated_at</code> 留在一般欄位讓 <code>DO UPDATE</code> 改寫。"
+        ],
+        code: "-- 主鍵：(user_id, topic, card_id)\n-- 可更新欄位：status, updated_at"
+      },
+      {
+        id: 4,
+        cat: "upsert",
+        catName: "寫入與去重",
+        q: "INSERT ... ON CONFLICT(user_id, topic, card_id) DO UPDATE（Upsert）做了什麼事？",
+        hint: "把「沒有就新增，有了就更新」合成單一原子指令。",
+        ans: [
+          "• <b>第一次寫入</b>：主鍵組合不存在，直接執行 <code>INSERT</code> 新增一筆紀錄。",
+          "• <b>重複寫入同一張卡</b>：撞到主鍵約束時不報錯、也不重複插入，而是原地執行 <code>DO UPDATE</code> 改寫 <code>status</code> 與 <code>updated_at</code>。"
+        ],
+        code: "INSERT INTO card_progress (user_id, topic, card_id, status, updated_at)\nVALUES (?, ?, ?, ?, ?)\nON CONFLICT(user_id, topic, card_id)\nDO UPDATE SET status = excluded.status, updated_at = excluded.updated_at"
+      },
+      {
+        id: 5,
+        cat: "upsert",
+        catName: "寫入與去重",
+        q: "SQLite 的 ON CONFLICT DO UPDATE 裡，excluded.status 代表什麼意思？",
+        hint: "它指的是「這次原本想插入、但撞到主鍵衝突而被排除的那一列新值」。",
+        ans: [
+          "• <b><code>excluded</code> 是 SQLite 的保留虛擬表</b>：代表這條 <code>INSERT</code> 語句原本要寫入的新資料。",
+          "• 寫成 <code>status = excluded.status</code>，就能把這次傳進來的新狀態覆寫到資料庫原本那一列，不用再多寫一次參數。"
+        ],
+        code: "DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at"
+      },
+      {
+        id: 6,
+        cat: "upsert",
+        catName: "寫入與去重",
+        q: "為什麼 SQL 查詢必須用 VALUES (?, ?, ?, ?, ?) 參數化，而不能用 f-string 字串拼接？",
+        hint: "把「SQL 指令結構」與「使用者資料」分開，避免 SQL Injection。",
+        ans: [
+          "• <b>防止 SQL 注入（SQLi）</b>：參數化會把外部輸入當成純資料值傳給 SQLite 引擎，不會被當成 SQL 語法執行。",
+          "• <b>同時避免型別與跳脫錯誤</b>：單引號、特殊字元或數字都由驅動安全處理，程式也更簡潔好讀。"
+        ],
+        code: "conn.execute(\n  \"SELECT card_id, status FROM card_progress WHERE user_id = ? AND topic = ?\",\n  (user_id, topic)\n)"
+      },
+      {
+        id: 7,
+        cat: "persist",
+        catName: "持久化與驗證",
+        q: "為什麼重啟 study_api.py 後進度還讀得到？如果只存在 Python dict 會怎樣？",
+        hint: "記憶體隨行程結束清空，SQLite 把資料寫進實體檔案。",
+        ans: [
+          "• <b>Python <code>dict</code> 只活在行程記憶體（RAM）</b>：一按 <code>Ctrl+C</code> 或容器重啟，資料全部歸零。",
+          "• <b>SQLite 持久化到磁碟檔案</b>：<code>conn.commit()</code> 會把變更寫進 <code>data/study_progress.db</code>，所以啟動全新伺服器行程後仍能用 <code>GET /api/progress</code> 讀回完整進度。"
+        ],
+        code: "# 停止並重啟 study_api.py 後\ncurl -s \"http://127.0.0.1:8787/api/progress?topic=git\"\n# {\"topic\": \"git\", \"items\": {\"1\": \"mastered\", \"2\": \"review\"}}"
+      },
+      {
+        id: 8,
+        cat: "persist",
+        catName: "持久化與驗證",
+        q: "測試「標記 → SQLite → 重啟讀回」時，為什麼要同時檢查 API 回應與 SELECT COUNT(*)？",
+        hint: "API 回傳的 dict key 會自動去重，可能掩蓋資料表裡其實存了多筆重複列。",
+        ans: [
+          "• <b>API 轉成 JSON 物件會蓋掉重複 key</b>：就算資料表錯存了 3 筆 <code>card_id = 1</code>，<code>{str(card_id): status}</code> 看起來還是只有一個鍵。",
+          "• <b>直接查 <code>SELECT COUNT(*)</code> 才能證明沒重複列</b>：在 <code>tests/test_sqlite_progress.py</code> 裡同時驗證筆數為 <code>1</code> 與重啟後 <code>GET</code> 讀回，才能真正證明主鍵與持久化都有效。"
+        ],
+        code: "with sqlite3.connect(self.db_path) as conn:\n    total_rows = conn.execute(\"SELECT COUNT(*) FROM card_progress\").fetchone()[0]\nself.assertEqual(total_rows, 1)"
+      }
+    ];
+
+    const STORAGE_KEY = "agy_sql_flashcards_v1";
+    const UNIT_STORAGE_KEY = "agy_sql_units_v1";
+    const THEME_KEY = "agy_study_theme_v1";
+
+    let statusMap = {};
+    let unitMap = {};
+    let listOpenMap = {};
+    let currentMode = "unit";
+    let currentCat = "all";
+    let currentIdx = 0;
+    let showAns = false;
+    let showHint = false;
+    let sqlStep = 0;
+    let sqlPred = null;
+    let sqlQuiz = null;
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function readJsonMap(key) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(key) || "{}");
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    try {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+      statusMap = readJsonMap(STORAGE_KEY);
+      unitMap = readJsonMap(UNIT_STORAGE_KEY);
+    } catch (_) {}
+
+    function saveCardStatus(cardId, state) {
+      const latest = readJsonMap(STORAGE_KEY);
+      latest[cardId] = state;
+      statusMap = latest;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
+    }
+
+    function saveUnitDone(unitId) {
+      const latest = readJsonMap(UNIT_STORAGE_KEY);
+      latest[unitId] = true;
+      unitMap = latest;
+      try { localStorage.setItem(UNIT_STORAGE_KEY, JSON.stringify(unitMap)); } catch (_) {}
+    }
+
+    function getFiltered() {
+      if (currentCat === "all") return CARDS;
+      if (currentCat === "review") return CARDS.filter(c => statusMap[c.id] === "review");
+      return CARDS.filter(c => c.cat === currentCat);
+    }
+
+    function updateBadges() {
+      const mastered = Object.values(statusMap).filter(v => v === "mastered").length;
+      const review = Object.values(statusMap).filter(v => v === "review").length;
+      const unitsDone = Object.values(unitMap).filter(Boolean).length;
+      document.getElementById("progress-badge").textContent = `已記住 ${mastered} / ${CARDS.length}`;
+      document.getElementById("cat-review").textContent = `待複習 (${review})`;
+      const ub = document.getElementById("unit-summary-badge");
+      if (ub) ub.textContent = `學完 ${unitsDone} / 1 單元`;
+      const st = document.getElementById("unit-status-tag");
+      if (st) {
+        if (unitMap.unit1) {
+          st.textContent = "✓ 已完成";
+          st.className = "status-tag status-mastered";
+        } else {
+          st.className = "status-tag hidden";
+        }
+      }
+    }
+
+    function switchMode(mode) {
+      currentMode = mode;
+      ["unit", "flashcard", "list", "arch"].forEach(m => {
+        document.getElementById(`tab-${m}`).classList.toggle("active", m === mode);
+        document.getElementById(`view-${m}`).classList.toggle("hidden", m !== mode);
+      });
+      document.getElementById("cat-bar").classList.toggle("hidden", mode === "arch" || mode === "unit");
+      if (mode === "unit") renderSqlUnit();
+      if (mode === "flashcard") renderCard();
+      if (mode === "list") renderList();
+    }
+
+    function setCategory(cat) {
+      currentCat = cat;
+      currentIdx = 0;
+      showAns = false;
+      showHint = false;
+      ["all", "schema", "upsert", "persist", "review"].forEach(c => {
+        document.getElementById(`cat-${c}`).classList.toggle("active", c === cat);
+      });
+      if (currentMode === "flashcard") renderCard();
+      if (currentMode === "list") renderList();
+    }
+
+    function reviewSqlCards() {
+      switchMode("flashcard");
+      setCategory("all");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function setSqlStep(idx) { sqlStep = Math.max(0, Math.min(4, idx)); renderSqlUnit(); }
+    function prevSqlStep() { if (sqlStep > 0) setSqlStep(sqlStep - 1); }
+    function nextSqlStep() { if (sqlStep < 4) setSqlStep(sqlStep + 1); }
+    function pickSqlPred(c) { sqlPred = c; renderSqlUnit(); }
+    function pickSqlQuiz(c) {
+      sqlQuiz = c;
+      if (c === 0) { saveUnitDone("unit1"); }
+      renderSqlUnit();
+    }
+
+    function renderSqlUnit() {
+      updateBadges();
+      const labels = ["1. 查主鍵", "2. 寫第一筆", "3. 改同一筆", "4. 卡點預測", "5. 實作驗收"];
+      document.getElementById("sql-step-pills").innerHTML = labels.map((lb, i) => {
+        const cls = i === sqlStep ? "step-pill active" : (i === 4 && unitMap.unit1) ? "step-pill done" : "step-pill";
+        return `<button class="${cls}" onclick="setSqlStep(${i})">${lb}</button>`;
+      }).join("");
+
+      const body = document.getElementById("sql-body");
+      if (sqlStep === 0) {
+        body.innerHTML = `
+          <div class="step-label">步驟 1 / 5・打開 card_progress 的建表語句</div>
+          <div class="step-op">檢查 <code>backend/study_api.py</code> 如何定義進度資料表</div>
+          <pre class="code-block">CREATE TABLE IF NOT EXISTS card_progress (
+    user_id TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    card_id INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, topic, card_id)
+)</pre>
+          <div class="step-explain"><code>(user_id, topic, card_id)</code> 三欄合在一起決定「哪幾次操作屬於同一筆進度」；<code>status</code> 與 <code>updated_at</code> 則是這筆進度可以更新的值。</div>
+          <details class="cmd-details">
+            <summary>查看本機查詢指令</summary>
+            <pre class="code-block">sed -n '28,39p' backend/study_api.py</pre>
+          </details>
+        `;
+      } else if (sqlStep === 1) {
+        body.innerHTML = `
+          <div class="step-label">步驟 2 / 5・把 Git Q1 標成 review</div>
+          <div class="step-op">送出第一筆 <code>PUT /api/progress</code>，接著用 <code>GET</code> 讀回</div>
+          <pre class="code-block">PUT /api/progress -> 200
+{"ok": true, "topic": "git", "card_id": 1, "status": "review", "topic_row_count": 1}
+
+GET /api/progress?topic=git -> 200
+{"topic": "git", "items": {"1": "review"}}</pre>
+          <div class="step-explain">資料庫原本沒有 <code>("default", "git", 1)</code> 這組主鍵，因此新增第一筆紀錄，API 讀回 <code>review</code> 且筆數為 <code>1</code>。</div>
+          <details class="cmd-details">
+            <summary>展開完整指令</summary>
+            <pre class="code-block">curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":1,"status":"review"}'
+
+curl -s "http://127.0.0.1:8787/api/progress?topic=git"</pre>
+          </details>
+        `;
+      } else if (sqlStep === 2) {
+        body.innerHTML = `
+          <div class="step-label">步驟 3 / 5・把同一張卡改成 mastered，再重送一次</div>
+          <div class="step-op">對 <code>card_id: 1</code> 連續送兩次 <code>mastered</code> 更新</div>
+          <pre class="code-block"># 第 1 次：從 review 改成 mastered
+{"ok": true, "topic": "git", "card_id": 1, "status": "mastered", "topic_row_count": 1}
+
+# 第 2 次：重送相同請求（冪等重試）
+{"ok": true, "topic": "git", "card_id": 1, "status": "mastered", "topic_row_count": 1}</pre>
+          <div class="step-explain">因為主鍵 <code>("default", "git", 1)</code> 已存在，SQLite 命中 <code>ON CONFLICT DO UPDATE</code> 原地更新 <code>status</code>，狀態變成 <code>mastered</code> 但筆數始終是 <code>1</code>。</div>
+          <details class="cmd-details">
+            <summary>展開完整指令與 SQLite 驗證</summary>
+            <pre class="code-block">curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":1,"status":"mastered"}'
+
+sqlite3 data/study_progress.db \
+  "SELECT COUNT(*) FROM card_progress WHERE user_id='default' AND topic='git';"
+# 輸出：1</pre>
+          </details>
+        `;
+      } else if (sqlStep === 3) {
+        const predHtml = sqlPred !== null ? `
+          <div class="feedback-box ${sqlPred === 0 ? "feedback-ok" : "feedback-warn"}">
+            <b>${sqlPred === 0 ? "✓ 判斷完全正確！" : "↻ 再看一次主鍵包含哪三欄！"}</b>
+            複合主鍵是 <code>(user_id, topic, card_id)</code>。即使 <code>user_id</code> 和 <code>topic</code> 相同，只要 <code>card_id</code> 從 <code>1</code> 變成 <code>2</code>，就是一組全新的主鍵，所以資料庫筆數會變成 <code>2</code>。
+          </div>
+        ` : "";
+        body.innerHTML = `
+          <div class="step-label">步驟 4 / 5・常見卡點預測</div>
+          <div class="hint-box" style="margin-bottom:10px;">🔄 <b>情境切換：</b>資料庫目前已有 <code>("default", "git", 1, "mastered")</code>（共 1 筆）。現在<b>同一位使用者</b>再把 Git <b>Q2（card_id: 2）</b>標成 <code>review</code>。</div>
+          <div class="step-op">送出後，<code>card_progress</code> 的筆數會怎麼變？</div>
+          <div class="choice-list">
+            <button class="choice-btn ${sqlPred === 0 ? "correct" : ""}" onclick="pickSqlPred(0)">A. 筆數變成 2，因為 card_id 不同，(user_id, topic, card_id) 是新的主鍵組合</button>
+            <button class="choice-btn ${sqlPred === 1 ? "wrong" : ""}" onclick="pickSqlPred(1)">B. 筆數維持 1，因為同一使用者在同一主題只能有一筆紀錄</button>
+          </div>
+          ${predHtml}
+          <details class="cmd-details">
+            <summary>展開實測指令與真實輸出</summary>
+            <pre class="code-block">curl -s -X PUT http://127.0.0.1:8787/api/progress \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"git","card_id":2,"status":"review"}'
+# 輸出：{"ok": true, "topic": "git", "card_id": 2, "status": "review", "topic_row_count": 2}</pre>
+          </details>
+        `;
+      } else {
+        const showPassed = sqlQuiz === 0 || (sqlQuiz === null && unitMap.unit1);
+        const fb = showPassed ? `
+          <div class="feedback-box feedback-ok">
+            <b>✓ ${sqlQuiz === 0 ? "答對了！已完成 SQL 資料庫與主鍵實戰單元" : "已完成本單元（可重新作答或直接複習題卡）"}</b><br />
+            只要記住「主鍵三欄決定是不是同一筆，<code>status</code> 是可更新的值」，再搭配重啟伺服器讀回的測試，就能守住進度不重複也不遺失！
+            <div style="margin-top:10px;">
+              <button class="btn btn-primary" style="width:100%;" onclick="reviewSqlCards()">👉 複習 SQL 與主鍵題卡（8 題）</button>
+            </div>
+          </div>
+        ` : sqlQuiz !== null ? `
+          <div class="feedback-box feedback-warn">
+            <b>再對照一次主鍵定義：</b><code>PRIMARY KEY (user_id, topic, card_id)</code> 會同時比對這三欄！換了 <code>topic</code> 是新主鍵，三欄全相同才會原地更新。
+          </div>
+        ` : "";
+
+        body.innerHTML = `
+          <div class="step-label">步驟 5 / 5・實作驗收與隨堂題</div>
+          <div class="step-op">重啟本機伺服器後重新讀取進度，兩張卡仍可讀回：</div>
+          <pre class="code-block"># Ctrl+C 停止並重啟 python3 backend/study_api.py
+GET /api/progress?topic=git -> 200
+{"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
+          <div class="step-explain" style="margin-bottom:8px;"><b>隨堂題：</b>如果同一使用者在 <code>sql</code> 主題也標記 <code>card_id = 1</code>，接著又重送一次 <code>git</code> 主題的 <code>card_id = 1</code>，主鍵會怎麼判斷？</div>
+          <div class="choice-list">
+            <button class="choice-btn ${sqlQuiz === 0 ? "correct" : ""}" onclick="pickSqlQuiz(0)">A. ("default", "sql", 1) 新增 1 筆；重送 ("default", "git", 1) 命中既有主鍵只更新原列</button>
+            <button class="choice-btn ${sqlQuiz === 1 ? "wrong" : ""}" onclick="pickSqlQuiz(1)">B. 兩次 card_id 都是 1，所以只會覆蓋成最後寫入的那 1 筆</button>
+            <button class="choice-btn ${sqlQuiz === 2 ? "wrong" : ""}" onclick="pickSqlQuiz(2)">C. 每次送出都會多插一筆，必須靠前端自行過濾重複資料</button>
+          </div>
+          ${fb}
+        `;
+      }
+
+      const prevBtn = document.getElementById("btn-sql-prev");
+      const nextBtn = document.getElementById("btn-sql-next");
+      prevBtn.disabled = sqlStep === 0;
+      prevBtn.style.opacity = sqlStep === 0 ? "0.45" : "1";
+      prevBtn.style.gridColumn = sqlStep === 4 ? "1 / -1" : "";
+      nextBtn.classList.toggle("hidden", sqlStep === 4);
+    }
+
+    function renderCard() {
+      const list = getFiltered();
+      updateBadges();
+      if (!list.length) {
+        document.getElementById("c-index").textContent = "0 / 0";
+        document.getElementById("c-cat").textContent = "無題目";
+        document.getElementById("c-question").textContent = "目前「待複習」沒有題目！請點選上方「全部 (8)」繼續練習。";
+        document.getElementById("c-hint").classList.add("hidden");
+        document.getElementById("c-reveal").classList.add("hidden");
+        document.getElementById("c-answer").classList.add("hidden");
+        document.getElementById("c-status").classList.add("hidden");
+        return;
+      }
+      if (currentIdx >= list.length) currentIdx = 0;
+      if (currentIdx < 0) currentIdx = list.length - 1;
+      const card = list[currentIdx];
+      document.getElementById("c-index").textContent = `Q${card.id} (${currentIdx + 1}/${list.length})`;
+      document.getElementById("c-cat").textContent = card.catName;
+      document.getElementById("c-question").textContent = card.q;
+      const stEl = document.getElementById("c-status");
+      const st = statusMap[card.id];
+      if (st === "mastered") { stEl.textContent = "✓ 已記住"; stEl.className = "status-tag status-mastered"; }
+      else if (st === "review") { stEl.textContent = "↻ 待複習"; stEl.className = "status-tag status-review"; }
+      else { stEl.className = "status-tag hidden"; }
+      const hintEl = document.getElementById("c-hint");
+      hintEl.textContent = `💡 提示：${card.hint}`;
+      hintEl.classList.toggle("hidden", !showHint);
+      document.getElementById("c-answer-points").innerHTML = card.ans.map(line => `<div class="answer-point">${line}</div>`).join("");
+      const codeEl = document.getElementById("c-code");
+      if (card.code) { codeEl.textContent = card.code; codeEl.classList.remove("hidden"); }
+      else { codeEl.classList.add("hidden"); }
+      document.getElementById("c-reveal").classList.toggle("hidden", showAns);
+      document.getElementById("c-answer").classList.toggle("hidden", !showAns);
+      document.getElementById("btn-main-toggle").textContent = showAns ? "🙈 隱藏答案" : "👁 打開答案";
+    }
+
+    function toggleAnswer() { showAns = !showAns; renderCard(); }
+    function toggleHint() { showHint = !showHint; renderCard(); }
+    function nextCard() { const l = getFiltered(); if (!l.length) return; currentIdx = (currentIdx + 1) % l.length; showAns = false; showHint = false; renderCard(); }
+    function prevCard() { const l = getFiltered(); if (!l.length) return; currentIdx = (currentIdx - 1 + l.length) % l.length; showAns = false; showHint = false; renderCard(); }
+
+    function markStatus(state) {
+      const list = getFiltered();
+      if (!list.length) return;
+      saveCardStatus(list[currentIdx].id, state);
+      updateBadges();
+      if (state === "mastered") nextCard();
+      else renderCard();
+    }
+
+    function renderList() {
+      const list = getFiltered();
+      const box = document.getElementById("list-container");
+      updateBadges();
+      if (!list.length) { box.innerHTML = `<div class="card">目前此分類沒有題目。</div>`; return; }
+      box.innerHTML = list.map(card => {
+        const open = !!listOpenMap[card.id];
+        const st = statusMap[card.id];
+        const stBadge = st === "mastered" ? `<span class="status-tag status-mastered">✓ 已記住</span>`
+          : st === "review" ? `<span class="status-tag status-review">↻ 待複習</span>` : "";
+        return `
+          <div class="list-item">
+            <div class="list-q-row" onclick="toggleListOne(${card.id})">
+              <div>
+                <div class="meta-left"><span class="q-num">Q${card.id}</span><span class="q-cat">${card.catName}</span>${stBadge}</div>
+                <div class="list-q-title">${escapeHtml(card.q)}</div>
+              </div>
+              <button class="icon-btn" style="flex-shrink:0;white-space:nowrap;">${open ? "🙈 收起" : "👁 答案"}</button>
+            </div>
+            ${open ? `<div class="answer-box"><div class="hint-box">💡 提示：${escapeHtml(card.hint)}</div>${card.ans.map(line => `<div class="answer-point">${line}</div>`).join("")}${card.code ? `<pre class="code-block">${escapeHtml(card.code)}</pre>` : ""}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function toggleListOne(id) { listOpenMap[id] = !listOpenMap[id]; renderList(); }
+    function toggleAllList(openState) { CARDS.forEach(c => { listOpenMap[c.id] = openState; }); renderList(); }
+
+    function toggleTheme() {
+      const root = document.documentElement;
+      const cur = root.getAttribute("data-theme");
+      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const next = (cur ? cur === "dark" : prefersDark) ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    }
+
+    function resetAll() {
+      if (!confirm("確定要重置「SQL 資料庫與主鍵實戰」的單元與題卡進度嗎？")) return;
+      statusMap = {};
+      unitMap = {};
+      listOpenMap = {};
+      showAns = false;
+      showHint = false;
+      currentIdx = 0;
+      sqlStep = 0;
+      sqlPred = null;
+      sqlQuiz = null;
+      try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(UNIT_STORAGE_KEY); } catch (_) {}
+      setCategory("all");
+      if (currentMode === "unit") renderSqlUnit();
+    }
+
+    let touchStartX = 0, touchStartY = 0;
+    const touchCard = document.getElementById("touch-card");
+    touchCard.addEventListener("touchstart", e => { touchStartX = e.changedTouches[0].screenX; touchStartY = e.changedTouches[0].screenY; }, { passive: true });
+    touchCard.addEventListener("touchend", e => {
+      const dx = e.changedTouches[0].screenX - touchStartX;
+      const dy = e.changedTouches[0].screenY - touchStartY;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (dx < 0) nextCard(); else prevCard(); }
+    }, { passive: true });
+
+    document.addEventListener("keydown", e => {
+      if (currentMode !== "flashcard") return;
+      if (e.key === "ArrowRight") nextCard();
+      else if (e.key === "ArrowLeft") prevCard();
+      else if (e.key === " " && e.target === document.body) { e.preventDefault(); toggleAnswer(); }
+    });
+
+    renderSqlUnit();
+    renderCard();
+  </script>
+</body>
+</html>

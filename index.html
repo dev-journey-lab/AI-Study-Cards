@@ -352,7 +352,7 @@
     <div class="summary-card">
       <div class="summary-top">
         <span class="summary-label">🎯 整體熟練度</span>
-        <span id="total-progress" class="summary-num">0 / 80 題（0%）</span>
+        <span id="total-progress" class="summary-num">0 / 88 題（0%）</span>
       </div>
       <div class="progress-track">
         <div id="total-bar" class="progress-fill"></div>
@@ -377,7 +377,7 @@
             <span class="stage-title">階段 2・接得到資料</span>
             <span class="stage-action">前往 ↓</span>
           </div>
-          <div class="stage-sub">HTTP / API + React：用 fetch 讀題庫，做出載入中、成功、空資料與錯誤畫面。</div>
+          <div class="stage-sub">HTTP / API + React + SQLite 資料庫：用 fetch 讀寫進度，驗證主鍵去重與重啟持久化。</div>
         </button>
         <button type="button" class="stage-row stage-clickable" onclick="jumpToStage(3)">
           <div class="stage-head">
@@ -461,6 +461,18 @@
         unitTotal: 1,
         total: 10,
         accent: "#0284c7"
+      },
+      {
+        stageNum: 2,
+        stage: "階段 2",
+        title: "🗄️ SQL 資料庫與主鍵實戰",
+        desc: "複合主鍵 (user_id, topic, card_id)、ON CONFLICT DO UPDATE 去重、CHECK 約束與重啟讀回驗證",
+        href: "sql_mobile_study.html",
+        storageKey: "agy_sql_flashcards_v1",
+        unitStorageKey: "agy_sql_units_v1",
+        unitTotal: 1,
+        total: 8,
+        accent: "#0891b2"
       },
       {
         stageNum: 3,
