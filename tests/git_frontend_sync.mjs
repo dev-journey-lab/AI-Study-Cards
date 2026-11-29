@@ -371,10 +371,42 @@ async function testNoDoubleAdvanceWhenUserNavigatesDuringSave() {
   assert.equal(h.api.getCurrentIdx(), 1, "Should stay on Q2 instead of jumping again to Q3");
 }
 
+async function testNullItemsPayloadPreservesCacheAndAllowsRetry() {
+  let payload = { items: null };
+  const h = createHarness({
+    initialStorage: {
+      agy_git_flashcards_v1: JSON.stringify({ "1": "mastered" }),
+    },
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET") return jsonResponse(200, payload);
+      return jsonResponse(200, { ok: true });
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+
+  // {"items": null} must NOT overwrite localStorage or statusMap, and must keep controls locked with retry.
+  assert.deepEqual(h.api.getStatusMap(), { "1": "mastered" });
+  assert.equal(h.localStorage.getItem("agy_git_flashcards_v1"), JSON.stringify({ "1": "mastered" }));
+  assert.equal(h.getEl("btn-mark-mastered").disabled, true);
+  assert.equal(h.getEl("btn-reset").disabled, true);
+  assert.equal(h.getEl("btn-sync-retry").classList.contains("hidden"), false);
+  assert.equal(h.getEl("sync-status-banner").classList.contains("sync-banner-error"), true);
+
+  // After backend returns valid object, retry recovers cleanly.
+  payload = { items: { "1": "mastered", "2": "review" } };
+  await h.api.retrySyncProgress();
+  assert.equal(h.getEl("btn-mark-mastered").disabled, false);
+  assert.equal(h.getEl("btn-sync-retry").classList.contains("hidden"), true);
+  assert.deepEqual(h.api.getStatusMap(), { "1": "mastered", "2": "review" });
+}
+
 await testInitialSyncBlocksEarlyClick();
 await testPutAndDeleteErrorsNotSilentlyCommitted();
 await testPutFollowedImmediatelyByDeleteIsSerialized();
 await testStaticFallback404KeepsLocalStorageWorking();
 await testInitialGet500PausesMutationsUntilRetrySucceeds();
 await testNoDoubleAdvanceWhenUserNavigatesDuringSave();
-console.log("git_frontend_sync: 6/6 scenarios passed");
+await testNullItemsPayloadPreservesCacheAndAllowsRetry();
+console.log("git_frontend_sync: 7/7 scenarios passed");

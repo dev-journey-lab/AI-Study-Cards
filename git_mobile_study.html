@@ -1065,7 +1065,7 @@
         const res = await fetch("/api/progress?topic=git", { headers: { Accept: "application/json" } });
         if (res.ok) {
           const data = await res.json();
-          if (data && typeof data.items === "object" && !Array.isArray(data.items)) {
+          if (data && data.items !== null && typeof data.items === "object" && !Array.isArray(data.items)) {
             apiSyncEnabled = true;
             statusMap = data.items;
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
