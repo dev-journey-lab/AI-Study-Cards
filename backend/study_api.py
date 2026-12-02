@@ -42,33 +42,61 @@ def init_db(db_path: Path) -> None:
         migrate_db(conn)
 
 
-def upsert_progress(db_path: Path, user_id: str, topic: str, card_id: int, status: str) -> tuple[int, int]:
+def upsert_progress(
+    db_path: Path,
+    user_id: str,
+    topic: str,
+    card_id: int,
+    status: str,
+    event_id: str | None = None,
+) -> tuple[int, int]:
     now = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
-            VALUES (?, ?, ?, ?, ?, 1)
-            ON CONFLICT(user_id, topic, card_id)
-            DO UPDATE SET
-                status = excluded.status,
-                updated_at = excluded.updated_at,
-                review_count = card_progress.review_count + 1
-            """,
-            (user_id, topic, card_id, status, now),
-        )
-        conn.commit()
-        count_row = conn.execute(
-            "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
-            (user_id, topic),
-        ).fetchone()
-        rc_row = conn.execute(
-            "SELECT review_count FROM card_progress WHERE user_id = ? AND topic = ? AND card_id = ?",
-            (user_id, topic, card_id),
-        ).fetchone()
-        topic_count = int(count_row[0]) if count_row else 0
-        review_count = int(rc_row[0]) if rc_row else 0
-        return topic_count, review_count
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                """
+                INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
+                VALUES (?, ?, ?, ?, ?, 0)
+                ON CONFLICT(user_id, topic, card_id)
+                DO UPDATE SET
+                    status = excluded.status,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, topic, card_id, status, now),
+            )
+            if event_id is not None:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO review_events (event_id, user_id, topic, card_id, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (event_id, user_id, topic, card_id, status, now),
+                )
+                if cur.rowcount == 1:
+                    conn.execute(
+                        """
+                        UPDATE card_progress
+                        SET review_count = review_count + 1
+                        WHERE user_id = ? AND topic = ? AND card_id = ?
+                        """,
+                        (user_id, topic, card_id),
+                    )
+            count_row = conn.execute(
+                "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
+                (user_id, topic),
+            ).fetchone()
+            rc_row = conn.execute(
+                "SELECT review_count FROM card_progress WHERE user_id = ? AND topic = ? AND card_id = ?",
+                (user_id, topic, card_id),
+            ).fetchone()
+            conn.commit()
+            topic_count = int(count_row[0]) if count_row else 0
+            review_count = int(rc_row[0]) if rc_row else 0
+            return topic_count, review_count
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def read_progress(db_path: Path, user_id: str, topic: str) -> dict[str, str]:
@@ -103,11 +131,20 @@ def read_review_snapshot(db_path: Path, user_id: str, topic: str) -> tuple[list[
 
 def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
     with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            "DELETE FROM card_progress WHERE user_id = ? AND topic = ?",
-            (user_id, topic),
-        )
-        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                "DELETE FROM card_progress WHERE user_id = ? AND topic = ?",
+                (user_id, topic),
+            )
+            conn.execute(
+                "DELETE FROM review_events WHERE user_id = ? AND topic = ?",
+                (user_id, topic),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def migrate_db(conn: sqlite3.Connection) -> int:
@@ -119,6 +156,18 @@ def migrate_db(conn: sqlite3.Connection) -> int:
             conn.execute(
                 "ALTER TABLE card_progress ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0 CHECK (review_count >= 0)"
             )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS review_events (
+                event_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                card_id INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+                created_at TEXT NOT NULL
+            )
+            """
+        )
         conn.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_card_progress_review_lookup
@@ -137,7 +186,8 @@ def migrate_db(conn: sqlite3.Connection) -> int:
 
 
 def explain_review_query(db_path: Path, user_id: str = "default", topic: str = "git") -> list[str]:
-    with sqlite3.connect(db_path) as conn:
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    with sqlite3.connect(uri, uri=True) as conn:
         rows = conn.execute(
             """
             EXPLAIN QUERY PLAN
@@ -238,6 +288,7 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
             topic = payload.get("topic")
             card_id = payload.get("card_id")
             status = payload.get("status")
+            event_id = payload.get("event_id")
 
             if not isinstance(topic, str) or topic not in ALLOWED_TOPICS:
                 self._send_json(400, {"code": "INVALID_TOPIC"})
@@ -248,8 +299,13 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
             if not isinstance(status, str) or status not in ALLOWED_STATUSES:
                 self._send_json(400, {"code": "INVALID_STATUS"})
                 return
+            if event_id is not None:
+                if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 128:
+                    self._send_json(400, {"code": "INVALID_EVENT_ID"})
+                    return
+                event_id = event_id.strip()
 
-            count, review_count = upsert_progress(db_path, "default", topic, card_id, status)
+            count, review_count = upsert_progress(db_path, "default", topic, card_id, status, event_id=event_id)
             self._send_json(
                 200,
                 {
@@ -304,7 +360,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 if __name__ == "__main__":
     args = parse_args()
     if args.explain_review:
-        init_db(args.db)
+        if not args.db.exists():
+            print(f"[study-api] Database file not found: {args.db}", flush=True)
+            raise SystemExit(1)
         for line in explain_review_query(args.db):
             print(line)
         raise SystemExit(0)

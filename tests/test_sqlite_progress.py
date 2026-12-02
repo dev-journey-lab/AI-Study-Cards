@@ -238,24 +238,46 @@ class TestSqliteProgressSlice(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 conn.execute("UPDATE card_progress SET review_count = -1 WHERE card_id = 1")
 
-        # Subsequent PUT increments review_count without touching legacy card 1
+        # Plain PUT is strictly idempotent (does not inflate review_count); deduplicated event_id increments once per event
         srv, t, base = self._start_server()
         try:
-            code, b1 = http_json(
-                f"{base}/api/progress",
-                method="PUT",
-                payload={"topic": "git", "card_id": 3, "status": "mastered"},
-            )
-            self.assertEqual(code, 200)
-            self.assertEqual(b1["review_count"], 1)
+            for _ in range(2):
+                code, plain = http_json(
+                    f"{base}/api/progress",
+                    method="PUT",
+                    payload={"topic": "git", "card_id": 3, "status": "mastered"},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(plain["topic_row_count"], 2)
+                self.assertEqual(plain["review_count"], 0)
 
+            # First event_id increments review_count 0 -> 1; resending same event_id stays 1
+            for _ in range(2):
+                code, b1 = http_json(
+                    f"{base}/api/progress",
+                    method="PUT",
+                    payload={"topic": "git", "card_id": 3, "status": "mastered", "event_id": "evt-001"},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(b1["review_count"], 1)
+
+            # Distinct event_id increments review_count 1 -> 2
             code, b2 = http_json(
                 f"{base}/api/progress",
                 method="PUT",
-                payload={"topic": "git", "card_id": 3, "status": "review"},
+                payload={"topic": "git", "card_id": 3, "status": "review", "event_id": "evt-002"},
             )
             self.assertEqual(code, 200)
             self.assertEqual(b2["review_count"], 2)
+
+            # Invalid event_id rejected with 400
+            for bad_eid in ("", "   ", 123):
+                code, _ = http_json(
+                    f"{base}/api/progress",
+                    method="PUT",
+                    payload={"topic": "git", "card_id": 3, "status": "review", "event_id": bad_eid},
+                )
+                self.assertEqual(code, 400)
 
             code, rev = http_json(f"{base}/api/progress/review?topic=git")
             self.assertEqual(code, 200)
@@ -267,10 +289,22 @@ class TestSqliteProgressSlice(unittest.TestCase):
     def test_review_index_changes_query_plan_to_covering_index(self):
         self._create_v0_db_with_legacy_rows()
 
-        # Before migration: no review lookup index
-        plan_before = " | ".join(study_api.explain_review_query(self.db_path))
-        self.assertNotIn("idx_card_progress_review_lookup", plan_before)
-        self.assertNotIn("COVERING INDEX", plan_before)
+        # Before migration: CLI --explain-review must be strictly read-only and show pre-index plan
+        proc_before = subprocess.run(
+            [sys.executable, str(ROOT / "backend" / "study_api.py"), "--db", str(self.db_path), "--explain-review"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(proc_before.returncode, 0, proc_before.stderr)
+        self.assertNotIn("idx_card_progress_review_lookup", proc_before.stdout)
+        self.assertNotIn("COVERING INDEX", proc_before.stdout)
+
+        # Verify v0 DB was NOT mutated by --explain-review
+        with sqlite3.connect(self.db_path) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(card_progress)").fetchall()}
+            self.assertNotIn("review_count", cols)
 
         # After migration: uses covering index on (user_id, topic, status, card_id) without temp sort
         study_api.init_db(self.db_path)
@@ -279,15 +313,15 @@ class TestSqliteProgressSlice(unittest.TestCase):
         self.assertIn("user_id=? AND topic=? AND status=?", plan_after)
         self.assertNotIn("TEMP B-TREE", plan_after)
 
-        # Verify CLI --explain-review prints the covering index plan
-        proc = subprocess.run(
+        # Verify CLI --explain-review prints the covering index plan after migration
+        proc_after = subprocess.run(
             [sys.executable, str(ROOT / "backend" / "study_api.py"), "--db", str(self.db_path), "--explain-review"],
             capture_output=True,
             text=True,
             timeout=10,
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("COVERING INDEX idx_card_progress_review_lookup", proc.stdout)
+        self.assertEqual(proc_after.returncode, 0, proc_after.stderr)
+        self.assertIn("COVERING INDEX idx_card_progress_review_lookup", proc_after.stdout)
 
 
 if __name__ == "__main__":
