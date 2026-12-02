@@ -39,26 +39,36 @@ def init_db(db_path: Path) -> None:
             """
         )
         conn.commit()
+        migrate_db(conn)
 
 
-def upsert_progress(db_path: Path, user_id: str, topic: str, card_id: int, status: str) -> int:
+def upsert_progress(db_path: Path, user_id: str, topic: str, card_id: int, status: str) -> tuple[int, int]:
     now = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO card_progress (user_id, topic, card_id, status, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
+            VALUES (?, ?, ?, ?, ?, 1)
             ON CONFLICT(user_id, topic, card_id)
-            DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
+            DO UPDATE SET
+                status = excluded.status,
+                updated_at = excluded.updated_at,
+                review_count = card_progress.review_count + 1
             """,
             (user_id, topic, card_id, status, now),
         )
         conn.commit()
-        row = conn.execute(
+        count_row = conn.execute(
             "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
             (user_id, topic),
         ).fetchone()
-        return int(row[0]) if row else 0
+        rc_row = conn.execute(
+            "SELECT review_count FROM card_progress WHERE user_id = ? AND topic = ? AND card_id = ?",
+            (user_id, topic, card_id),
+        ).fetchone()
+        topic_count = int(count_row[0]) if count_row else 0
+        review_count = int(rc_row[0]) if rc_row else 0
+        return topic_count, review_count
 
 
 def read_progress(db_path: Path, user_id: str, topic: str) -> dict[str, str]:
@@ -98,6 +108,47 @@ def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
             (user_id, topic),
         )
         conn.commit()
+
+
+def migrate_db(conn: sqlite3.Connection) -> int:
+    """Idempotently migrate card_progress to schema v1 while preserving existing rows."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(card_progress)").fetchall()}
+        if "review_count" not in cols:
+            conn.execute(
+                "ALTER TABLE card_progress ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0 CHECK (review_count >= 0)"
+            )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_card_progress_review_lookup
+            ON card_progress (user_id, topic, status, card_id)
+            """
+        )
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version < 1:
+            conn.execute("PRAGMA user_version = 1")
+            version = 1
+        conn.commit()
+        return version
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def explain_review_query(db_path: Path, user_id: str = "default", topic: str = "git") -> list[str]:
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT card_id
+            FROM card_progress
+            WHERE user_id = ? AND topic = ? AND status = 'review'
+            ORDER BY card_id ASC
+            """,
+            (user_id, topic),
+        ).fetchall()
+    return [str(row[3]) for row in rows]
 
 
 def make_handler(db_path: Path, static_root: Path = ROOT):
@@ -198,7 +249,7 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                 self._send_json(400, {"code": "INVALID_STATUS"})
                 return
 
-            count = upsert_progress(db_path, "default", topic, card_id, status)
+            count, review_count = upsert_progress(db_path, "default", topic, card_id, status)
             self._send_json(
                 200,
                 {
@@ -207,6 +258,7 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                     "card_id": card_id,
                     "status": status,
                     "topic_row_count": count,
+                    "review_count": review_count,
                 },
             )
 
@@ -241,11 +293,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
+    parser.add_argument(
+        "--explain-review",
+        action="store_true",
+        help="Print EXPLAIN QUERY PLAN for the review query on --db and exit",
+    )
     return parser.parse_args(argv)
 
 
 if __name__ == "__main__":
     args = parse_args()
+    if args.explain_review:
+        init_db(args.db)
+        for line in explain_review_query(args.db):
+            print(line)
+        raise SystemExit(0)
     srv = create_server(db_path=args.db, host=args.host, port=args.port)
     print(f"[study-api] Serving http://{args.host}:{args.port} (SQLite: {args.db})", flush=True)
     try:

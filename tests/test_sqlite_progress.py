@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -189,6 +190,104 @@ class TestSqliteProgressSlice(unittest.TestCase):
             )
         finally:
             self._stop_server(srv2, t2)
+
+    def _create_v0_db_with_legacy_rows(self) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                CREATE TABLE card_progress (
+                    user_id TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    card_id INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, topic, card_id)
+                )
+                """
+            )
+            conn.executemany(
+                "INSERT INTO card_progress (user_id, topic, card_id, status, updated_at) VALUES (?, ?, ?, ?, ?)",
+                [
+                    ("default", "git", 1, "mastered", "2026-11-29T00:00:00+00:00"),
+                    ("default", "git", 3, "review", "2026-11-29T00:00:00+00:00"),
+                ],
+            )
+            conn.commit()
+
+    def test_migration_preserves_existing_v0_rows_and_is_idempotent(self):
+        self._create_v0_db_with_legacy_rows()
+
+        # Migrate v0 -> v1 twice to verify idempotency and data preservation
+        study_api.init_db(self.db_path)
+        study_api.init_db(self.db_path)
+
+        with sqlite3.connect(self.db_path) as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            self.assertEqual(version, 1)
+            rows = conn.execute(
+                "SELECT card_id, status, updated_at, review_count FROM card_progress ORDER BY card_id ASC"
+            ).fetchall()
+            self.assertEqual(
+                rows,
+                [
+                    (1, "mastered", "2026-11-29T00:00:00+00:00", 0),
+                    (3, "review", "2026-11-29T00:00:00+00:00", 0),
+                ],
+            )
+            # CHECK (review_count >= 0) rejects negative values directly in SQLite
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE card_progress SET review_count = -1 WHERE card_id = 1")
+
+        # Subsequent PUT increments review_count without touching legacy card 1
+        srv, t, base = self._start_server()
+        try:
+            code, b1 = http_json(
+                f"{base}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 3, "status": "mastered"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(b1["review_count"], 1)
+
+            code, b2 = http_json(
+                f"{base}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 3, "status": "review"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(b2["review_count"], 2)
+
+            code, rev = http_json(f"{base}/api/progress/review?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(rev["review_card_ids"], [3])
+            self.assertEqual(rev["items"], {"1": "mastered", "3": "review"})
+        finally:
+            self._stop_server(srv, t)
+
+    def test_review_index_changes_query_plan_to_covering_index(self):
+        self._create_v0_db_with_legacy_rows()
+
+        # Before migration: no review lookup index
+        plan_before = " | ".join(study_api.explain_review_query(self.db_path))
+        self.assertNotIn("idx_card_progress_review_lookup", plan_before)
+        self.assertNotIn("COVERING INDEX", plan_before)
+
+        # After migration: uses covering index on (user_id, topic, status, card_id) without temp sort
+        study_api.init_db(self.db_path)
+        plan_after = " | ".join(study_api.explain_review_query(self.db_path))
+        self.assertIn("COVERING INDEX idx_card_progress_review_lookup", plan_after)
+        self.assertIn("user_id=? AND topic=? AND status=?", plan_after)
+        self.assertNotIn("TEMP B-TREE", plan_after)
+
+        # Verify CLI --explain-review prints the covering index plan
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "backend" / "study_api.py"), "--db", str(self.db_path), "--explain-review"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("COVERING INDEX idx_card_progress_review_lookup", proc.stdout)
 
 
 if __name__ == "__main__":
