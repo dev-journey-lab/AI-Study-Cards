@@ -42,6 +42,10 @@ def init_db(db_path: Path) -> None:
         migrate_db(conn)
 
 
+class EventConflictError(ValueError):
+    """Raised when an existing event_id is replayed with a different payload."""
+
+
 def upsert_progress(
     db_path: Path,
     user_id: str,
@@ -54,34 +58,51 @@ def upsert_progress(
     with sqlite3.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.execute(
-                """
-                INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
-                VALUES (?, ?, ?, ?, ?, 0)
-                ON CONFLICT(user_id, topic, card_id)
-                DO UPDATE SET
-                    status = excluded.status,
-                    updated_at = excluded.updated_at
-                """,
-                (user_id, topic, card_id, status, now),
-            )
             if event_id is not None:
-                cur = conn.execute(
+                existing = conn.execute(
                     """
-                    INSERT OR IGNORE INTO review_events (event_id, user_id, topic, card_id, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    SELECT user_id, topic, card_id, status
+                    FROM review_events
+                    WHERE event_id = ?
                     """,
-                    (event_id, user_id, topic, card_id, status, now),
-                )
-                if cur.rowcount == 1:
+                    (event_id,),
+                ).fetchone()
+                if existing is not None:
+                    if existing != (user_id, topic, card_id, status):
+                        raise EventConflictError("event_id already used with different payload")
+                    # Exact duplicate replay: skip mutating card_progress so newer state or reset is preserved
+                else:
                     conn.execute(
                         """
-                        UPDATE card_progress
-                        SET review_count = review_count + 1
-                        WHERE user_id = ? AND topic = ? AND card_id = ?
+                        INSERT INTO review_events (event_id, user_id, topic, card_id, status, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """,
-                        (user_id, topic, card_id),
+                        (event_id, user_id, topic, card_id, status, now),
                     )
+                    conn.execute(
+                        """
+                        INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
+                        VALUES (?, ?, ?, ?, ?, 1)
+                        ON CONFLICT(user_id, topic, card_id)
+                        DO UPDATE SET
+                            status = excluded.status,
+                            updated_at = excluded.updated_at,
+                            review_count = card_progress.review_count + 1
+                        """,
+                        (user_id, topic, card_id, status, now),
+                    )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
+                    VALUES (?, ?, ?, ?, ?, 0)
+                    ON CONFLICT(user_id, topic, card_id)
+                    DO UPDATE SET
+                        status = excluded.status,
+                        updated_at = excluded.updated_at
+                    """,
+                    (user_id, topic, card_id, status, now),
+                )
             count_row = conn.execute(
                 "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
                 (user_id, topic),
@@ -133,12 +154,9 @@ def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # Keep review_events so delayed replays of already-processed events cannot resurrect reset progress
             conn.execute(
                 "DELETE FROM card_progress WHERE user_id = ? AND topic = ?",
-                (user_id, topic),
-            )
-            conn.execute(
-                "DELETE FROM review_events WHERE user_id = ? AND topic = ?",
                 (user_id, topic),
             )
             conn.commit()
@@ -305,7 +323,14 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                     return
                 event_id = event_id.strip()
 
-            count, review_count = upsert_progress(db_path, "default", topic, card_id, status, event_id=event_id)
+            try:
+                count, review_count = upsert_progress(db_path, "default", topic, card_id, status, event_id=event_id)
+            except EventConflictError:
+                self._send_json(
+                    409,
+                    {"code": "EVENT_ID_CONFLICT", "message": "event_id already used with different payload"},
+                )
+                return
             self._send_json(
                 200,
                 {

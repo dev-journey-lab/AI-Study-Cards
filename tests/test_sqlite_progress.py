@@ -323,6 +323,68 @@ class TestSqliteProgressSlice(unittest.TestCase):
         self.assertEqual(proc_after.returncode, 0, proc_after.stderr)
         self.assertIn("COVERING INDEX idx_card_progress_review_lookup", proc_after.stdout)
 
+    def test_delayed_event_replay_conflict_and_post_reset_dedup(self):
+        srv, t, base = self._start_server()
+        try:
+            # 1. Event A sets Q1 -> review (review_count = 1)
+            code, a1 = http_json(
+                f"{base}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "review", "event_id": "evt-A"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(a1["review_count"], 1)
+
+            # 2. Event B sets Q1 -> mastered (review_count = 2)
+            code, b1 = http_json(
+                f"{base}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "mastered", "event_id": "evt-B"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(b1["review_count"], 2)
+
+            # 3. Delayed replay of Event A must NOT revert Q1 back to review or change review_count
+            code, replay_a = http_json(
+                f"{base}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "review", "event_id": "evt-A"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(replay_a["review_count"], 2)
+            code, rev = http_json(f"{base}/api/progress/review?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(rev["review_card_ids"], [])
+            self.assertEqual(rev["items"], {"1": "mastered"})
+
+            # 4. Same event_id with different payload must return 409 EVENT_ID_CONFLICT
+            code, conflict = http_json(
+                f"{base}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "mastered", "event_id": "evt-A"},
+            )
+            self.assertEqual(code, 409)
+            self.assertEqual(conflict["code"], "EVENT_ID_CONFLICT")
+
+            # 5. Reset topic progress, then replay Event A -> must NOT resurrect Q1
+            code, _ = http_json(f"{base}/api/progress?topic=git", method="DELETE")
+            self.assertEqual(code, 200)
+            code, after_reset_replay = http_json(
+                f"{base}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "review", "event_id": "evt-A"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(after_reset_replay["topic_row_count"], 0)
+            self.assertEqual(after_reset_replay["review_count"], 0)
+
+            code, after_reset_rev = http_json(f"{base}/api/progress/review?topic=git")
+            self.assertEqual(code, 200)
+            self.assertEqual(after_reset_rev["review_card_ids"], [])
+            self.assertEqual(after_reset_rev["items"], {})
+        finally:
+            self._stop_server(srv, t)
+
 
 if __name__ == "__main__":
     unittest.main()
