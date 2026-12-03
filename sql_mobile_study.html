@@ -985,6 +985,7 @@ SEARCH card_progress USING INDEX sqlite_autoindex_card_progress_1 (user_id=? AND
             <details class="cmd-details">
               <summary>展開完整指令（建立 v0 練習檔 + 唯讀查計畫）</summary>
               <pre class="code-block"># 若單元 1／2 的 8799 服務仍在執行，先在原終端機按 Ctrl+C 停止
+mkdir -p data
 rm -f data/sql_lab.db
 sqlite3 data/sql_lab.db "
 CREATE TABLE card_progress (
@@ -1029,7 +1030,7 @@ SEARCH card_progress USING INDEX sqlite_autoindex_card_progress_1 (user_id=? AND
 
 # 遷移後（v1）：
 SEARCH card_progress USING COVERING INDEX idx_card_progress_review_lookup (user_id=? AND topic=? AND status=?)</pre>
-            <div class="step-explain">建立 <code>(user_id, topic, status, card_id)</code> 複合索引後，查詢直接鎖定 <code>status=?</code> 並升級為 <code>COVERING INDEX</code>，連主表都不用回查，也省下額外排序成本。</div>
+            <div class="step-explain">建立 <code>(user_id, topic, status, card_id)</code> 複合索引後，查詢改由索引直接篩選 <code>status=?</code> 並升級為 <code>COVERING INDEX</code>（連主表都不用回查），同時維持依 <code>card_id</code> 順序讀取。</div>
             <details class="cmd-details">
               <summary>展開查詢計畫與 Migration 原始碼指令</summary>
               <pre class="code-block">python3 backend/study_api.py --db data/sql_lab.db --explain-review
@@ -1055,10 +1056,17 @@ grep -n -A 28 "def migrate_db" backend/study_api.py</pre>
           `;
         } else {
           const showPassed = sqlQuiz === 0 || (sqlQuiz === null && unitMap.unit3);
+          const allSqlDone = !!(unitMap.unit1 && unitMap.unit2 && unitMap.unit3);
+          const doneTitle = allSqlDone
+            ? (sqlQuiz === 0 ? "答對了！已完成 SQL 全部 3 個實戰單元" : "已完成 SQL 全部 3 個實戰單元（可重新作答或直接複習題卡）")
+            : (sqlQuiz === 0 ? "答對了！已完成單元 3（Migration 與覆蓋索引）" : "已完成單元 3（可補完單元 1／2 或直接複習題卡）");
+          const doneDesc = allSqlDone
+            ? "你已經完整走過「主鍵去重 → WHERE/ORDER BY 一致快照 → 保留舊資料的 Migration、覆蓋索引與事件去重」三條真實後端能力！"
+            : "你已完成單元 3（保留舊資料的 Migration、覆蓋索引與事件去重），也可以切回上方補完尚未完成的單元。";
           const fb = showPassed ? `
             <div class="feedback-box feedback-ok">
-              <b>✓ ${sqlQuiz === 0 ? "答對了！已完成 SQL 全部 3 個實戰單元" : "已完成單元 3（可重新作答或直接複習題卡）"}</b><br />
-              你已經完整走過「主鍵去重 → WHERE/ORDER BY 一致快照 → 保留舊資料的 Migration、覆蓋索引與事件去重」三條真實後端能力！
+              <b>✓ ${doneTitle}</b><br />
+              ${doneDesc}
               <div style="margin-top:10px;">
                 <button class="btn btn-primary" style="width:100%;" onclick="reviewSqlCards()">👉 複習 SQL 核心題卡（8 題）</button>
               </div>
@@ -1096,6 +1104,7 @@ grep -n -A 28 "def migrate_db" backend/study_api.py</pre>
 python3 -m unittest tests/test_sqlite_progress.py -v
 
 # 1. 若舊的 8799 服務仍在執行，先按 Ctrl+C 停止，再建 v0 舊版資料庫並查【遷移前計畫】
+mkdir -p data
 rm -f data/sql_lab.db
 sqlite3 data/sql_lab.db "CREATE TABLE card_progress (user_id TEXT NOT NULL, topic TEXT NOT NULL, card_id INTEGER NOT NULL, status TEXT NOT NULL CHECK (status IN ('mastered', 'review')), updated_at TEXT NOT NULL, PRIMARY KEY (user_id, topic, card_id)); INSERT INTO card_progress VALUES ('default','git',1,'mastered','2026-11-29T00:00:00+00:00'),('default','git',3,'review','2026-11-29T00:00:00+00:00');"
 python3 backend/study_api.py --db data/sql_lab.db --explain-review
