@@ -253,19 +253,20 @@
 
     <!-- VIEW 0: Interactive Units -->
     <div id="view-unit">
-      <div class="grade-grid" style="margin-bottom:12px;">
-        <button id="btn-sel-unit1" class="btn btn-primary" onclick="selectSqlUnit('unit1')">單元 1：主鍵與去重</button>
-        <button id="btn-sel-unit2" class="btn" onclick="selectSqlUnit('unit2')">單元 2：待複習查詢</button>
+      <div class="action-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px;">
+        <button id="btn-sel-unit1" class="btn btn-primary" style="font-size:13px;padding:10px 6px;" onclick="selectSqlUnit('unit1')">單元 1：主鍵去重</button>
+        <button id="btn-sel-unit2" class="btn" style="font-size:13px;padding:10px 6px;" onclick="selectSqlUnit('unit2')">單元 2：待複習查詢</button>
+        <button id="btn-sel-unit3" class="btn" style="font-size:13px;padding:10px 6px;" onclick="selectSqlUnit('unit3')">單元 3：遷移與索引</button>
       </div>
 
       <div class="card">
         <div class="card-meta">
           <div class="meta-left">
-            <span id="unit-num-pill" class="q-num">階段 2・實戰單元 1 / 2</span>
+            <span id="unit-num-pill" class="q-num">階段 2・實戰單元 1 / 3</span>
             <span class="q-cat">SQLite 真實資料表・5～8 分鐘</span>
             <span id="unit-status-tag" class="status-tag hidden"></span>
           </div>
-          <span id="unit-summary-badge" class="q-cat">學完 0 / 2 單元</span>
+          <span id="unit-summary-badge" class="q-cat">學完 0 / 3 單元</span>
         </div>
         <div id="unit-title" class="question-text" style="margin-bottom:6px;">同一張卡標記兩次，為什麼資料庫只有一筆？</div>
         <div id="unit-goal-text" class="unit-goal">
@@ -500,9 +501,9 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
     let showAns = false;
     let showHint = false;
     let activeUnit = "unit1";
-    let sqlStepMap = { unit1: 0, unit2: 0 };
-    let sqlPredMap = { unit1: null, unit2: null };
-    let sqlQuizMap = { unit1: null, unit2: null };
+    let sqlStepMap = { unit1: 0, unit2: 0, unit3: 0 };
+    let sqlPredMap = { unit1: null, unit2: null, unit3: null };
+    let sqlQuizMap = { unit1: null, unit2: null, unit3: null };
 
     function escapeHtml(str) {
       return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -551,7 +552,7 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
       document.getElementById("progress-badge").textContent = `已記住 ${mastered} / ${CARDS.length}`;
       document.getElementById("cat-review").textContent = `待複習 (${review})`;
       const ub = document.getElementById("unit-summary-badge");
-      if (ub) ub.textContent = `學完 ${unitsDone} / 2 單元`;
+      if (ub) ub.textContent = `學完 ${unitsDone} / 3 單元`;
       const st = document.getElementById("unit-status-tag");
       if (st) {
         if (unitMap[activeUnit]) {
@@ -610,27 +611,38 @@ SQLite 檢查 PRIMARY KEY (user_id, topic, card_id)
 
     function renderSqlUnit() {
       updateBadges();
-      ["unit1", "unit2"].forEach(uid => {
+      ["unit1", "unit2", "unit3"].forEach(uid => {
         const b = document.getElementById(`btn-sel-${uid}`);
         if (b) b.className = uid === activeUnit ? "btn btn-primary" : "btn";
       });
 
       const isU1 = activeUnit === "unit1";
+      const isU2 = activeUnit === "unit2";
       const sqlStep = sqlStepMap[activeUnit];
       const sqlPred = sqlPredMap[activeUnit];
       const sqlQuiz = sqlQuizMap[activeUnit];
 
-      document.getElementById("unit-num-pill").textContent = isU1 ? "階段 2・實戰單元 1 / 2" : "階段 2・實戰單元 2 / 2";
+      document.getElementById("unit-num-pill").textContent = isU1
+        ? "階段 2・實戰單元 1 / 3"
+        : isU2
+        ? "階段 2・實戰單元 2 / 3"
+        : "階段 2・實戰單元 3 / 3";
       document.getElementById("unit-title").textContent = isU1
         ? "同一張卡標記兩次，為什麼資料庫只有一筆？"
-        : "從 SQLite 找出待複習題卡";
+        : isU2
+        ? "從 SQLite 找出待複習題卡"
+        : "保留舊資料的 Migration 與覆蓋索引";
       document.getElementById("unit-goal-text").innerHTML = isU1
         ? `<b>核心原理：</b><code>(user_id, topic, card_id)</code> 定義哪幾次操作屬於同一筆進度，<code>status</code> 則是這筆進度可以更新的值。`
-        : `<b>核心原理：</b><code>WHERE</code> 決定留下哪些列、<code>ORDER BY</code> 決定顯示順序；用同一個讀取交易回傳清單與完整進度，確保畫面一致。`;
+        : isU2
+        ? `<b>核心原理：</b><code>WHERE</code> 決定留下哪些列、<code>ORDER BY</code> 決定顯示順序；用同一個讀取交易回傳清單與完整進度，確保畫面一致。`
+        : `<b>核心原理：</b>用冪等 Migration 在不清空舊資料下加欄位與索引，再用唯讀 <code>EXPLAIN QUERY PLAN</code> 證明查詢升級成覆蓋索引。`;
 
       const labels = isU1
         ? ["1. 查主鍵", "2. 寫第一筆", "3. 改同一筆", "4. 卡點預測", "5. 實作驗收"]
-        : ["1. 準備資料", "2. 篩選", "3. 排序", "4. 預測卡點", "5. 實作驗收"];
+        : isU2
+        ? ["1. 準備資料", "2. 篩選", "3. 排序", "4. 預測卡點", "5. 實作驗收"]
+        : ["1. 建舊版庫", "2. 執行遷移", "3. 比對計畫", "4. 卡點預測", "5. 實作驗收"];
       document.getElementById("sql-step-pills").innerHTML = labels.map((lb, i) => {
         const cls = i === sqlStep ? "step-pill active" : (i === 4 && unitMap[activeUnit]) ? "step-pill done" : "step-pill";
         return `<button class="${cls}" onclick="setSqlStep(${i})">${lb}</button>`;
@@ -803,7 +815,7 @@ python3 backend/study_api.py --db data/sql_lab.db --port 8799
 curl -s "http://127.0.0.1:8799/api/progress?topic=git"
 # 預期：{"topic": "git", "items": {"1": "mastered", "2": "review"}}</pre>
         `;
-      } else {
+      } else if (isU2) {
         if (sqlStep === 0) {
           body.innerHTML = `
             <div class="step-label">步驟 1 / 5・準備三筆測試進度</div>
@@ -899,8 +911,9 @@ sqlite3 data/sql_lab.db \\
             <div class="feedback-box feedback-ok">
               <b>✓ ${sqlQuiz === 0 ? "答對了！已完成單元 2（從 SQLite 找出待複習題卡）" : "已完成單元 2（可重新作答或直接複習題卡）"}</b><br />
               你已經把 <code>WHERE</code> 篩選、<code>ORDER BY</code> 排序、以及單一讀取交易的一致快照全部串進真實 API 了！
-              <div style="margin-top:10px;">
-                <button class="btn btn-primary" style="width:100%;" onclick="reviewSqlCards()">👉 複習 SQL 核心題卡（8 題）</button>
+              <div style="margin-top:10px;display:grid;gap:8px;">
+                <button class="btn btn-primary" style="width:100%;" onclick="selectSqlUnit('unit3')">👉 接著做單元 3：保留舊資料的 Migration 與覆蓋索引</button>
+                <button class="btn" style="width:100%;" onclick="reviewSqlCards()">🗂 複習 SQL 核心題卡（8 題）</button>
               </div>
             </div>
           ` : sqlQuiz !== null ? `
@@ -960,6 +973,145 @@ python3 backend/study_api.py --db data/sql_lab.db --port 8799
 # 4. 重啟後再查一次，取得【變更後回應】
 curl -s "http://127.0.0.1:8799/api/progress/review?topic=git"
 # 變更後：{"topic": "git", "review_card_ids": [3], "items": {"1": "mastered", "2": "mastered", "3": "review"}}</pre>
+        `;
+      } else {
+        if (sqlStep === 0) {
+          body.innerHTML = `
+            <div class="step-label">步驟 1 / 5・建立舊版 v0 資料庫並查看遷移前計畫</div>
+            <div class="step-op">先建一份不含 <code>review_count</code> 與覆蓋索引的 v0 檔案，用唯讀 <code>--explain-review</code> 檢查</div>
+            <pre class="code-block">PRAGMA user_version -> 0
+SEARCH card_progress USING INDEX sqlite_autoindex_card_progress_1 (user_id=? AND topic=?)</pre>
+            <div class="step-explain">尚未建立待複習索引前，SQLite 只能靠主鍵掃描整個 <code>(user_id, topic)</code> 再逐列檢查 <code>status = 'review'</code>；而且 <code>--explain-review</code> 以唯讀模式開啟，不會改動 <code>user_version</code>。</div>
+            <details class="cmd-details">
+              <summary>展開完整指令（建立 v0 練習檔 + 唯讀查計畫）</summary>
+              <pre class="code-block"># 若單元 1／2 的 8799 服務仍在執行，先在原終端機按 Ctrl+C 停止
+rm -f data/sql_lab.db
+sqlite3 data/sql_lab.db "
+CREATE TABLE card_progress (
+  user_id TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  card_id INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, topic, card_id)
+);
+INSERT INTO card_progress VALUES ('default','git',1,'mastered','2026-11-29T00:00:00+00:00');
+INSERT INTO card_progress VALUES ('default','git',3,'review','2026-11-29T00:00:00+00:00');
+"
+sqlite3 data/sql_lab.db "PRAGMA user_version;"
+python3 backend/study_api.py --db data/sql_lab.db --explain-review</pre>
+            </details>
+          `;
+        } else if (sqlStep === 1) {
+          body.innerHTML = `
+            <div class="step-label">步驟 2 / 5・執行冪等 Migration 並確認保留舊資料</div>
+            <div class="step-op">啟動 <code>study_api.py --db data/sql_lab.db --port 8799</code>，自動完成 v0 → v1 遷移</div>
+            <pre class="code-block">PRAGMA user_version -> 1
+1|mastered|2026-11-29T00:00:00+00:00|0
+3|review|2026-11-29T00:00:00+00:00|0</pre>
+            <div class="step-explain"><code>ALTER TABLE ... ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0</code> 會替舊紀錄補上預設值 <code>0</code>，原本的 Q1、Q3 狀態與時間戳完整保留，重啟多次也不會重複報錯。</div>
+            <details class="cmd-details">
+              <summary>展開啟動與驗證指令</summary>
+              <pre class="code-block"># 終端機 1：啟動服務（會自動執行 migrate_db，看到 Serving http://127.0.0.1:8799 後繼續）
+python3 backend/study_api.py --db data/sql_lab.db --port 8799
+
+# 終端機 2：確認版本號升級為 1 且兩筆舊資料完整保留
+sqlite3 data/sql_lab.db "PRAGMA user_version;"
+sqlite3 data/sql_lab.db "SELECT card_id, status, updated_at, review_count FROM card_progress ORDER BY card_id;"</pre>
+            </details>
+          `;
+        } else if (sqlStep === 2) {
+          body.innerHTML = `
+            <div class="step-label">步驟 3 / 5・比對遷移前後的查詢計畫</div>
+            <div class="step-op">再次執行唯讀 <code>--explain-review</code>，對照建立索引前後的差異</div>
+            <pre class="code-block"># 遷移前（v0）：
+SEARCH card_progress USING INDEX sqlite_autoindex_card_progress_1 (user_id=? AND topic=?)
+
+# 遷移後（v1）：
+SEARCH card_progress USING COVERING INDEX idx_card_progress_review_lookup (user_id=? AND topic=? AND status=?)</pre>
+            <div class="step-explain">建立 <code>(user_id, topic, status, card_id)</code> 複合索引後，查詢直接鎖定 <code>status=?</code> 並升級為 <code>COVERING INDEX</code>，連主表都不用回查，也省下額外排序成本。</div>
+            <details class="cmd-details">
+              <summary>展開查詢計畫與 Migration 原始碼指令</summary>
+              <pre class="code-block">python3 backend/study_api.py --db data/sql_lab.db --explain-review
+grep -n -A 28 "def migrate_db" backend/study_api.py</pre>
+            </details>
+          `;
+        } else if (sqlStep === 3) {
+          const predHtml = sqlPred !== null ? `
+            <div class="feedback-box ${sqlPred === 0 ? "feedback-ok" : "feedback-warn"}">
+              <b>${sqlPred === 0 ? "✓ 完全正確！" : "↻ 先寫入再檢查去重正是造成舊事件覆蓋新狀態的坑！"}</b>
+              後端先在同一個寫入交易內比對 <code>review_events</code>：完全相同的舊 <code>event_id</code> 會直接略過寫入、回傳資料庫目前狀態與 <code>"replayed": true</code>；若同一 <code>event_id</code> 換了不同內容則回 <code>409 EVENT_ID_CONFLICT</code>。
+            </div>
+          ` : "";
+          body.innerHTML = `
+            <div class="step-label">步驟 4 / 5・常見卡點預測（延遲重送與去重）</div>
+            <div class="hint-box" style="margin-bottom:10px;">🔄 <b>情境切換：</b>先用 <code>event_id: "evt-A"</code> 把 Q1 標成 <code>review</code>，再用 <code>"evt-B"</code> 改成 <code>mastered</code>；幾秒後，延遲重試的 <code>"evt-A"</code> 再次送到後端。</div>
+            <div class="step-op">重送 <code>"evt-A"</code> 後，資料庫與 API 回應應該怎麼表現？</div>
+            <div class="choice-list">
+              <button class="choice-btn ${sqlPred === 0 ? "correct" : ""}" onclick="pickSqlPred(0)">A. 略過寫入，Q1 維持 mastered 且 review_count 不變，回應 replayed: true 與目前狀態 mastered</button>
+              <button class="choice-btn ${sqlPred === 1 ? "wrong" : ""}" onclick="pickSqlPred(1)">B. 先把 Q1 改回 review，再把 review_count 再加 1</button>
+            </div>
+            ${predHtml}
+          `;
+        } else {
+          const showPassed = sqlQuiz === 0 || (sqlQuiz === null && unitMap.unit3);
+          const fb = showPassed ? `
+            <div class="feedback-box feedback-ok">
+              <b>✓ ${sqlQuiz === 0 ? "答對了！已完成 SQL 全部 3 個實戰單元" : "已完成單元 3（可重新作答或直接複習題卡）"}</b><br />
+              你已經完整走過「主鍵去重 → WHERE/ORDER BY 一致快照 → 保留舊資料的 Migration、覆蓋索引與事件去重」三條真實後端能力！
+              <div style="margin-top:10px;">
+                <button class="btn btn-primary" style="width:100%;" onclick="reviewSqlCards()">👉 複習 SQL 核心題卡（8 題）</button>
+              </div>
+            </div>
+          ` : sqlQuiz !== null ? `
+            <div class="feedback-box feedback-warn">
+              <b>記住上線演進的底線：</b>絕不能為了加欄位就 <code>DROP TABLE</code> 清空使用者資料；加完索引也要用 <code>EXPLAIN QUERY PLAN</code> 實證它真的被查詢採用。
+            </div>
+          ` : "";
+
+          body.innerHTML = `
+            <div class="step-label">步驟 5 / 5・實作驗收與隨堂題</div>
+            <div class="step-op">送出 <code>evt-A</code> → <code>evt-B</code> → 重送 <code>evt-A</code> → 同 ID 換內容（<code>409</code>）：</div>
+            <pre class="code-block"># 重送 evt-A（與原內容相同）-> 200
+{"ok": true, "topic": "git", "card_id": 1, "status": "mastered", "topic_row_count": 2, "review_count": 2, "replayed": true}
+
+# 同一個 evt-A 改帶 status: "mastered" -> 409
+{"code": "EVENT_ID_CONFLICT", "message": "event_id already used with different payload"}</pre>
+            <div class="step-explain" style="margin-bottom:8px;"><b>隨堂題：</b>在已有舊資料的資料庫上新增 <code>review_count</code> 欄位與待複習索引時，哪個做法與驗證證據最正確？</div>
+            <div class="choice-list">
+              <button class="choice-btn ${sqlQuiz === 0 ? "correct" : ""}" onclick="pickSqlQuiz(0)">A. 用冪等 ALTER TABLE ... DEFAULT 0 保留舊列並推進 user_version，再用唯讀 --explain-review 確認升級成 COVERING INDEX</button>
+              <button class="choice-btn ${sqlQuiz === 1 ? "wrong" : ""}" onclick="pickSqlQuiz(1)">B. 直接 DROP TABLE 重建新表最快，反正使用者重新標記就好</button>
+              <button class="choice-btn ${sqlQuiz === 2 ? "wrong" : ""}" onclick="pickSqlQuiz(2)">C. 只要程式寫了 CREATE INDEX 就一定加速，不用看 EXPLAIN QUERY PLAN</button>
+            </div>
+            ${fb}
+          `;
+        }
+
+        deliv.innerHTML = `
+          <summary>🎯 單元 3 實作交件標準（點此展開完整重跑指令）</summary>
+          <div style="margin-top:8px;">
+            用獨立檔 <code>data/sql_lab.db</code> 與獨立埠 <code>8799</code>，交出兩份輸出：<b>遷移前後的 <code>--explain-review</code> 對照</b>（看到升級為 <code>COVERING INDEX</code>），以及<b>遷移後的 <code>SELECT</code> 與事件重送回應</b>（確認舊列保留且 <code>replayed: true</code>／<code>409</code> 生效）。
+          </div>
+          <pre class="code-block"># 一鍵重跑自動化測試（含 Migration、覆蓋索引、事件重送與 409）
+python3 -m unittest tests/test_sqlite_progress.py -v
+
+# 1. 若舊的 8799 服務仍在執行，先按 Ctrl+C 停止，再建 v0 舊版資料庫並查【遷移前計畫】
+rm -f data/sql_lab.db
+sqlite3 data/sql_lab.db "CREATE TABLE card_progress (user_id TEXT NOT NULL, topic TEXT NOT NULL, card_id INTEGER NOT NULL, status TEXT NOT NULL CHECK (status IN ('mastered', 'review')), updated_at TEXT NOT NULL, PRIMARY KEY (user_id, topic, card_id)); INSERT INTO card_progress VALUES ('default','git',1,'mastered','2026-11-29T00:00:00+00:00'),('default','git',3,'review','2026-11-29T00:00:00+00:00');"
+python3 backend/study_api.py --db data/sql_lab.db --explain-review
+
+# 2. 啟動 8799（自動遷移 v0 -> v1），看到 Serving http://127.0.0.1:8799 後於終端機 2 驗證
+python3 backend/study_api.py --db data/sql_lab.db --port 8799
+
+# 3. 取得【遷移後計畫】與保留舊列證明
+python3 backend/study_api.py --db data/sql_lab.db --explain-review
+sqlite3 data/sql_lab.db "SELECT card_id, status, updated_at, review_count FROM card_progress ORDER BY card_id;"
+
+# 4. 驗證 evt-A -> evt-B -> 重送 evt-A (replayed: true) -> 同 ID 換內容 (409)
+curl -s -X PUT http://127.0.0.1:8799/api/progress -H "Content-Type: application/json" -d '{"topic":"git","card_id":1,"status":"review","event_id":"evt-A"}'
+curl -s -X PUT http://127.0.0.1:8799/api/progress -H "Content-Type: application/json" -d '{"topic":"git","card_id":1,"status":"mastered","event_id":"evt-B"}'
+curl -s -X PUT http://127.0.0.1:8799/api/progress -H "Content-Type: application/json" -d '{"topic":"git","card_id":1,"status":"review","event_id":"evt-A"}'
+curl -s -i -X PUT http://127.0.0.1:8799/api/progress -H "Content-Type: application/json" -d '{"topic":"git","card_id":1,"status":"mastered","event_id":"evt-A"}'</pre>
         `;
       }
 
@@ -1066,9 +1218,9 @@ curl -s "http://127.0.0.1:8799/api/progress/review?topic=git"
       showAns = false;
       showHint = false;
       currentIdx = 0;
-      sqlStepMap = { unit1: 0, unit2: 0 };
-      sqlPredMap = { unit1: null, unit2: null };
-      sqlQuizMap = { unit1: null, unit2: null };
+      sqlStepMap = { unit1: 0, unit2: 0, unit3: 0 };
+      sqlPredMap = { unit1: null, unit2: null, unit3: null };
+      sqlQuizMap = { unit1: null, unit2: null, unit3: null };
       try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(UNIT_STORAGE_KEY); } catch (_) {}
       setCategory("all");
       if (currentMode === "unit") renderSqlUnit();
