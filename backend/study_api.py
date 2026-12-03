@@ -39,26 +39,88 @@ def init_db(db_path: Path) -> None:
             """
         )
         conn.commit()
+        migrate_db(conn)
 
 
-def upsert_progress(db_path: Path, user_id: str, topic: str, card_id: int, status: str) -> int:
+class EventConflictError(ValueError):
+    """Raised when an existing event_id is replayed with a different payload."""
+
+
+def upsert_progress(
+    db_path: Path,
+    user_id: str,
+    topic: str,
+    card_id: int,
+    status: str,
+    event_id: str | None = None,
+) -> tuple[int, int, str | None, bool]:
     now = datetime.now(timezone.utc).isoformat()
+    replayed = False
     with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO card_progress (user_id, topic, card_id, status, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, topic, card_id)
-            DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
-            """,
-            (user_id, topic, card_id, status, now),
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
-            (user_id, topic),
-        ).fetchone()
-        return int(row[0]) if row else 0
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if event_id is not None:
+                existing = conn.execute(
+                    """
+                    SELECT user_id, topic, card_id, status
+                    FROM review_events
+                    WHERE event_id = ?
+                    """,
+                    (event_id,),
+                ).fetchone()
+                if existing is not None:
+                    if existing != (user_id, topic, card_id, status):
+                        raise EventConflictError("event_id already used with different payload")
+                    # Exact duplicate replay: skip mutating card_progress so newer state or reset is preserved
+                    replayed = True
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO review_events (event_id, user_id, topic, card_id, status, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (event_id, user_id, topic, card_id, status, now),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
+                        VALUES (?, ?, ?, ?, ?, 1)
+                        ON CONFLICT(user_id, topic, card_id)
+                        DO UPDATE SET
+                            status = excluded.status,
+                            updated_at = excluded.updated_at,
+                            review_count = card_progress.review_count + 1
+                        """,
+                        (user_id, topic, card_id, status, now),
+                    )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO card_progress (user_id, topic, card_id, status, updated_at, review_count)
+                    VALUES (?, ?, ?, ?, ?, 0)
+                    ON CONFLICT(user_id, topic, card_id)
+                    DO UPDATE SET
+                        status = excluded.status,
+                        updated_at = excluded.updated_at
+                    """,
+                    (user_id, topic, card_id, status, now),
+                )
+            count_row = conn.execute(
+                "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
+                (user_id, topic),
+            ).fetchone()
+            card_row = conn.execute(
+                "SELECT status, review_count FROM card_progress WHERE user_id = ? AND topic = ? AND card_id = ?",
+                (user_id, topic, card_id),
+            ).fetchone()
+            conn.commit()
+            topic_count = int(count_row[0]) if count_row else 0
+            current_status = str(card_row[0]) if card_row else None
+            review_count = int(card_row[1]) if card_row else 0
+            return topic_count, review_count, current_status, replayed
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def read_progress(db_path: Path, user_id: str, topic: str) -> dict[str, str]:
@@ -93,11 +155,71 @@ def read_review_snapshot(db_path: Path, user_id: str, topic: str) -> tuple[list[
 
 def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
     with sqlite3.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            # Keep review_events so delayed replays of already-processed events cannot resurrect reset progress
+            conn.execute(
+                "DELETE FROM card_progress WHERE user_id = ? AND topic = ?",
+                (user_id, topic),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def migrate_db(conn: sqlite3.Connection) -> int:
+    """Idempotently migrate card_progress to schema v1 while preserving existing rows."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(card_progress)").fetchall()}
+        if "review_count" not in cols:
+            conn.execute(
+                "ALTER TABLE card_progress ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0 CHECK (review_count >= 0)"
+            )
         conn.execute(
-            "DELETE FROM card_progress WHERE user_id = ? AND topic = ?",
-            (user_id, topic),
+            """
+            CREATE TABLE IF NOT EXISTS review_events (
+                event_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                card_id INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+                created_at TEXT NOT NULL
+            )
+            """
         )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_card_progress_review_lookup
+            ON card_progress (user_id, topic, status, card_id)
+            """
+        )
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version < 1:
+            conn.execute("PRAGMA user_version = 1")
+            version = 1
         conn.commit()
+        return version
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def explain_review_query(db_path: Path, user_id: str = "default", topic: str = "git") -> list[str]:
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    with sqlite3.connect(uri, uri=True) as conn:
+        rows = conn.execute(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT card_id
+            FROM card_progress
+            WHERE user_id = ? AND topic = ? AND status = 'review'
+            ORDER BY card_id ASC
+            """,
+            (user_id, topic),
+        ).fetchall()
+    return [str(row[3]) for row in rows]
 
 
 def make_handler(db_path: Path, static_root: Path = ROOT):
@@ -187,6 +309,7 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
             topic = payload.get("topic")
             card_id = payload.get("card_id")
             status = payload.get("status")
+            event_id = payload.get("event_id")
 
             if not isinstance(topic, str) or topic not in ALLOWED_TOPICS:
                 self._send_json(400, {"code": "INVALID_TOPIC"})
@@ -197,16 +320,32 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
             if not isinstance(status, str) or status not in ALLOWED_STATUSES:
                 self._send_json(400, {"code": "INVALID_STATUS"})
                 return
+            if event_id is not None:
+                if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 128:
+                    self._send_json(400, {"code": "INVALID_EVENT_ID"})
+                    return
+                event_id = event_id.strip()
 
-            count = upsert_progress(db_path, "default", topic, card_id, status)
+            try:
+                count, review_count, current_status, replayed = upsert_progress(
+                    db_path, "default", topic, card_id, status, event_id=event_id
+                )
+            except EventConflictError:
+                self._send_json(
+                    409,
+                    {"code": "EVENT_ID_CONFLICT", "message": "event_id already used with different payload"},
+                )
+                return
             self._send_json(
                 200,
                 {
                     "ok": True,
                     "topic": topic,
                     "card_id": card_id,
-                    "status": status,
+                    "status": current_status,
                     "topic_row_count": count,
+                    "review_count": review_count,
+                    "replayed": replayed,
                 },
             )
 
@@ -241,11 +380,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
+    parser.add_argument(
+        "--explain-review",
+        action="store_true",
+        help="Print EXPLAIN QUERY PLAN for the review query on --db and exit",
+    )
     return parser.parse_args(argv)
 
 
 if __name__ == "__main__":
     args = parse_args()
+    if args.explain_review:
+        if not args.db.exists():
+            print(f"[study-api] Database file not found: {args.db}", flush=True)
+            raise SystemExit(1)
+        for line in explain_review_query(args.db):
+            print(line)
+        raise SystemExit(0)
     srv = create_server(db_path=args.db, host=args.host, port=args.port)
     print(f"[study-api] Serving http://{args.host}:{args.port} (SQLite: {args.db})", flush=True)
     try:

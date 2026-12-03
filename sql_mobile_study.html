@@ -890,7 +890,7 @@ sqlite3 data/sql_lab.db \\
             ${predHtml}
             <details class="cmd-details">
               <summary>查看 study_api.py 單一讀取交易實作</summary>
-              <pre class="code-block">sed -n '73,91p' backend/study_api.py</pre>
+              <pre class="code-block">grep -n -A 18 "def read_review_snapshot" backend/study_api.py</pre>
             </details>
           `;
         } else {
