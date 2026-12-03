@@ -53,8 +53,9 @@ def upsert_progress(
     card_id: int,
     status: str,
     event_id: str | None = None,
-) -> tuple[int, int]:
+) -> tuple[int, int, str | None, bool]:
     now = datetime.now(timezone.utc).isoformat()
+    replayed = False
     with sqlite3.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -71,6 +72,7 @@ def upsert_progress(
                     if existing != (user_id, topic, card_id, status):
                         raise EventConflictError("event_id already used with different payload")
                     # Exact duplicate replay: skip mutating card_progress so newer state or reset is preserved
+                    replayed = True
                 else:
                     conn.execute(
                         """
@@ -107,14 +109,15 @@ def upsert_progress(
                 "SELECT COUNT(*) FROM card_progress WHERE user_id = ? AND topic = ?",
                 (user_id, topic),
             ).fetchone()
-            rc_row = conn.execute(
-                "SELECT review_count FROM card_progress WHERE user_id = ? AND topic = ? AND card_id = ?",
+            card_row = conn.execute(
+                "SELECT status, review_count FROM card_progress WHERE user_id = ? AND topic = ? AND card_id = ?",
                 (user_id, topic, card_id),
             ).fetchone()
             conn.commit()
             topic_count = int(count_row[0]) if count_row else 0
-            review_count = int(rc_row[0]) if rc_row else 0
-            return topic_count, review_count
+            current_status = str(card_row[0]) if card_row else None
+            review_count = int(card_row[1]) if card_row else 0
+            return topic_count, review_count, current_status, replayed
         except Exception:
             conn.rollback()
             raise
@@ -324,7 +327,9 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                 event_id = event_id.strip()
 
             try:
-                count, review_count = upsert_progress(db_path, "default", topic, card_id, status, event_id=event_id)
+                count, review_count, current_status, replayed = upsert_progress(
+                    db_path, "default", topic, card_id, status, event_id=event_id
+                )
             except EventConflictError:
                 self._send_json(
                     409,
@@ -337,9 +342,10 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                     "ok": True,
                     "topic": topic,
                     "card_id": card_id,
-                    "status": status,
+                    "status": current_status,
                     "topic_row_count": count,
                     "review_count": review_count,
+                    "replayed": replayed,
                 },
             )
 

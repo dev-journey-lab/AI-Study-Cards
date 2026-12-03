@@ -326,31 +326,38 @@ class TestSqliteProgressSlice(unittest.TestCase):
     def test_delayed_event_replay_conflict_and_post_reset_dedup(self):
         srv, t, base = self._start_server()
         try:
-            # 1. Event A sets Q1 -> review (review_count = 1)
+            # 1. Event A sets Q1 -> review (review_count = 1, replayed = False)
             code, a1 = http_json(
                 f"{base}/api/progress",
                 method="PUT",
                 payload={"topic": "git", "card_id": 1, "status": "review", "event_id": "evt-A"},
             )
             self.assertEqual(code, 200)
+            self.assertEqual(a1["status"], "review")
             self.assertEqual(a1["review_count"], 1)
+            self.assertFalse(a1["replayed"])
 
-            # 2. Event B sets Q1 -> mastered (review_count = 2)
+            # 2. Event B sets Q1 -> mastered (review_count = 2, replayed = False)
             code, b1 = http_json(
                 f"{base}/api/progress",
                 method="PUT",
                 payload={"topic": "git", "card_id": 1, "status": "mastered", "event_id": "evt-B"},
             )
             self.assertEqual(code, 200)
+            self.assertEqual(b1["status"], "mastered")
             self.assertEqual(b1["review_count"], 2)
+            self.assertFalse(b1["replayed"])
 
-            # 3. Delayed replay of Event A must NOT revert Q1 back to review or change review_count
+            # 3. Delayed replay of Event A must return current status ("mastered"), replayed=True, review_count=2
             code, replay_a = http_json(
                 f"{base}/api/progress",
                 method="PUT",
                 payload={"topic": "git", "card_id": 1, "status": "review", "event_id": "evt-A"},
             )
             self.assertEqual(code, 200)
+            self.assertTrue(replay_a["replayed"])
+            self.assertEqual(replay_a["status"], "mastered")
+            self.assertEqual(replay_a["topic_row_count"], 1)
             self.assertEqual(replay_a["review_count"], 2)
             code, rev = http_json(f"{base}/api/progress/review?topic=git")
             self.assertEqual(code, 200)
@@ -366,7 +373,7 @@ class TestSqliteProgressSlice(unittest.TestCase):
             self.assertEqual(code, 409)
             self.assertEqual(conflict["code"], "EVENT_ID_CONFLICT")
 
-            # 5. Reset topic progress, then replay Event A -> must NOT resurrect Q1
+            # 5. Reset topic progress, then replay Event A -> replayed=True, status=None, count=0
             code, _ = http_json(f"{base}/api/progress?topic=git", method="DELETE")
             self.assertEqual(code, 200)
             code, after_reset_replay = http_json(
@@ -375,6 +382,8 @@ class TestSqliteProgressSlice(unittest.TestCase):
                 payload={"topic": "git", "card_id": 1, "status": "review", "event_id": "evt-A"},
             )
             self.assertEqual(code, 200)
+            self.assertTrue(after_reset_replay["replayed"])
+            self.assertIsNone(after_reset_replay["status"])
             self.assertEqual(after_reset_replay["topic_row_count"], 0)
             self.assertEqual(after_reset_replay["review_count"], 0)
 
