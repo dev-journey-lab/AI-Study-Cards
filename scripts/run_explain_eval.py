@@ -28,30 +28,36 @@ def _timeout_provider(card, question, timeout_ms):
     raise TimeoutError("simulated provider timeout")
 
 
-def run_benchmark(benchmark_path: Path = DEFAULT_BENCHMARK) -> dict:
+def run_benchmark(benchmark_path: Path = DEFAULT_BENCHMARK, provider=None) -> dict:
     cases = json.loads(benchmark_path.read_text(encoding="utf-8"))
     results = []
     latencies: list[float] = []
 
     for case in cases:
-        provider = (
-            _timeout_provider
-            if case.get("simulate_timeout")
-            else explain_service.local_grounded_provider
+        active_provider = (
+            provider
+            if provider is not None
+            else (
+                _timeout_provider
+                if case.get("simulate_timeout")
+                else explain_service.local_grounded_provider
+            )
         )
         payload, card = explain_service.explain_card(
             topic=case["topic"],
             card_id=case["card_id"],
             question=case["question"],
-            provider=provider,
+            provider=active_provider,
         )
         if payload is None:
             results.append(
                 {
                     "id": case["id"],
                     "category": case["category"],
+                    "expected_status": case["expected_status"],
+                    "actual_status": None,
                     "schema_ok": False,
-                    "grounding_ok": False,
+                    "citation_fidelity_ok": False,
                     "status_ok": False,
                     "content_ok": False,
                     "passed": False,
@@ -61,7 +67,29 @@ def run_benchmark(benchmark_path: Path = DEFAULT_BENCHMARK) -> dict:
             )
             continue
 
+        latency_raw = payload.get("latency_ms", 0.0)
+        latency_ms = float(latency_raw) if isinstance(latency_raw, (int, float)) and not isinstance(latency_raw, bool) else 0.0
+        latencies.append(latency_ms)
+
         schema_ok, schema_errors = explain_service.validate_schema(payload)
+        if not schema_ok:
+            results.append(
+                {
+                    "id": case["id"],
+                    "category": case["category"],
+                    "expected_status": case["expected_status"],
+                    "actual_status": payload.get("status") if isinstance(payload.get("status"), str) else None,
+                    "schema_ok": False,
+                    "citation_fidelity_ok": False,
+                    "status_ok": False,
+                    "content_ok": False,
+                    "passed": False,
+                    "errors": list(schema_errors),
+                    "latency_ms": latency_ms,
+                }
+            )
+            continue
+
         citation_ok, citation_errors = explain_service.validate_citation_fidelity(payload, card)
         status_ok = payload.get("status") == case["expected_status"]
         answer_text = payload.get("answer", "")
@@ -78,8 +106,6 @@ def run_benchmark(benchmark_path: Path = DEFAULT_BENCHMARK) -> dict:
             errors.append(f"answer contains forbidden/contradictory terms: {forbidden_hits}")
 
         passed = schema_ok and citation_ok and status_ok and content_ok
-        latency_ms = float(payload.get("latency_ms", 0.0))
-        latencies.append(latency_ms)
         results.append(
             {
                 "id": case["id"],

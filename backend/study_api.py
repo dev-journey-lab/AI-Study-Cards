@@ -405,19 +405,25 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
                 self._send_json(404, {"code": "CARD_NOT_FOUND", "message": "card not found"})
                 return
 
-            schema_ok, schema_errors = _explain_service.validate_schema(result)
+            schema_ok, _ = _explain_service.validate_schema(result)
             if not schema_ok:
                 self._send_json(
                     502,
-                    {"code": "INVALID_EXPLAIN_OUTPUT", "errors": schema_errors},
+                    {
+                        "code": "INVALID_EXPLAIN_OUTPUT",
+                        "message": "explain output failed schema validation",
+                    },
                 )
                 return
 
-            citation_ok, citation_errors = _explain_service.validate_citation_fidelity(result, card)
+            citation_ok, _ = _explain_service.validate_citation_fidelity(result, card)
             if not citation_ok:
                 self._send_json(
                     502,
-                    {"code": "INVALID_EXPLAIN_CITATIONS", "errors": citation_errors},
+                    {
+                        "code": "INVALID_EXPLAIN_CITATIONS",
+                        "message": "explain output failed citation validation",
+                    },
                 )
                 return
 

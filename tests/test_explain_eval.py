@@ -83,21 +83,104 @@ class TestExplainCardAndEval(unittest.TestCase):
         self.assertEqual(s["overall_passed"], 11, report["cases"])
 
     def test_valid_citation_with_contradictory_answer_caught_by_content_eval(self):
-        card = card_catalog.get_card("git", 1)
-        contradictory = {
-            "status": "answered",
-            "answer": "git add 會直接推到遠端倉庫。",
-            "key_points": ["直接推到遠端"],
-            "citations": [{"source_id": "git:Q1", "quote": card.ans[1]}],
-            "follow_up_question": None,
-            "latency_ms": 0.4,
-        }
-        # Schema and citation fidelity only check structure & verbatim quote presence
-        self.assertTrue(explain_service.validate_schema(contradictory)[0])
-        self.assertTrue(explain_service.validate_citation_fidelity(contradictory, card)[0])
-        # Semantic/content check (must_contain / must_not_contain) catches the contradiction
-        self.assertNotIn("Staging Area", contradictory["answer"])
-        self.assertIn("直接推到遠端", contradictory["answer"])
+        def contradictory_provider(card, question, timeout_ms):
+            return {
+                "status": "answered",
+                "answer": "git add 會直接推到遠端倉庫。",
+                "key_points": ["直接推到遠端"],
+                "citations": [{"source_id": card.source_id, "quote": card.ans[1]}],
+                "follow_up_question": None,
+            }
+
+        with tempfile.TemporaryDirectory() as td:
+            bm = Path(td) / "contradiction.json"
+            bm.write_text(
+                json.dumps(
+                    [
+                        {
+                            "id": "contradict_git_q1",
+                            "category": "grounded_answer",
+                            "topic": "git",
+                            "card_id": 1,
+                            "question": "git add 把修改放到哪個區域？",
+                            "expected_status": "answered",
+                            "must_contain": ["Staging Area", "git add"],
+                            "must_not_contain": ["直接推到遠端"],
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            report = run_explain_eval.run_benchmark(bm, provider=contradictory_provider)
+            case = report["cases"][0]
+            self.assertTrue(case["schema_ok"])
+            self.assertTrue(case["citation_fidelity_ok"])
+            self.assertTrue(case["status_ok"])
+            self.assertFalse(case["content_ok"])
+            self.assertFalse(case["passed"])
+            self.assertEqual(report["summary"]["overall_passed"], 0)
+
+    def test_eval_runner_handles_missing_card_and_malformed_citations_without_crashing(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Missing card in custom benchmark -> clean report, exit code 1, no KeyError
+            bm_missing = Path(td) / "missing_card.json"
+            bm_missing.write_text(
+                json.dumps(
+                    [
+                        {
+                            "id": "missing_q99",
+                            "category": "grounded_answer",
+                            "topic": "git",
+                            "card_id": 99,
+                            "question": "不存在的卡片",
+                            "expected_status": "answered",
+                            "must_contain": [],
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            report = run_explain_eval.run_benchmark(bm_missing)
+            self.assertEqual(report["summary"]["total"], 1)
+            self.assertEqual(report["summary"]["overall_passed"], 0)
+            self.assertEqual(report["summary"]["citation_fidelity_passed"], 0)
+            self.assertFalse(report["cases"][0]["citation_fidelity_ok"])
+            self.assertEqual(run_explain_eval.main(["--benchmark", str(bm_missing), "--json"]), 1)
+
+            # 2. Malformed citation (non-dict) -> stops after schema fail, no AttributeError
+            def bad_citation_provider(card, question, timeout_ms):
+                return {
+                    "status": "answered",
+                    "answer": "some answer",
+                    "key_points": ["p1"],
+                    "citations": ["not-a-dict-citation"],
+                    "follow_up_question": None,
+                }
+
+            bm_one = Path(td) / "one_case.json"
+            bm_one.write_text(
+                json.dumps(
+                    [
+                        {
+                            "id": "bad_cite_q1",
+                            "category": "grounded_answer",
+                            "topic": "git",
+                            "card_id": 1,
+                            "question": "git add?",
+                            "expected_status": "answered",
+                            "must_contain": [],
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            bad_report = run_explain_eval.run_benchmark(bm_one, provider=bad_citation_provider)
+            self.assertFalse(bad_report["cases"][0]["schema_ok"])
+            self.assertFalse(bad_report["cases"][0]["citation_fidelity_ok"])
+            self.assertFalse(bad_report["cases"][0]["passed"])
 
     def test_secret_redaction_and_extra_field_stripping(self):
         def leaky_provider(card, question, timeout_ms):
@@ -262,6 +345,36 @@ class TestExplainCardAndEval(unittest.TestCase):
                 srv4.shutdown()
                 srv4.server_close()
                 t4.join(timeout=3)
+
+            # 8. Invalid raw status from provider -> fixed 502 message must NOT echo raw provider value
+            def raw_leak_status_provider(card, question, timeout_ms):
+                return {
+                    "status": "RAW_PROVIDER_INTERNAL_SECRET_999",
+                    "answer": "ok",
+                    "key_points": ["p1"],
+                    "citations": [],
+                    "follow_up_question": None,
+                }
+
+            srv5 = study_api.create_server(
+                db_path=db_path, host="127.0.0.1", port=0, explain_provider=raw_leak_status_provider
+            )
+            port5 = srv5.server_address[1]
+            t5 = threading.Thread(target=srv5.serve_forever, daemon=True)
+            t5.start()
+            try:
+                code, leak_body = http_json(
+                    f"http://127.0.0.1:{port5}/api/explain",
+                    method="POST",
+                    payload={"topic": "git", "card_id": 1, "question": "git add 是什麼？"},
+                )
+                self.assertEqual(code, 502)
+                self.assertEqual(leak_body["code"], "INVALID_EXPLAIN_OUTPUT")
+                self.assertNotIn("RAW_PROVIDER_INTERNAL_SECRET_999", json.dumps(leak_body))
+            finally:
+                srv5.shutdown()
+                srv5.server_close()
+                t5.join(timeout=3)
 
 
 if __name__ == "__main__":

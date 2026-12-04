@@ -149,7 +149,7 @@ def validate_schema(payload: object) -> tuple[bool, list[str]]:
 
     status = payload.get("status")
     if not isinstance(status, str) or status not in VALID_STATUSES:
-        errors.append(f"invalid status: {status!r}")
+        errors.append("invalid status")
 
     answer = payload.get("answer")
     if not isinstance(answer, str) or not answer.strip():
@@ -198,20 +198,22 @@ def validate_citation_fidelity(payload: dict, card: StudyCard | None) -> tuple[b
     if status == "answered":
         if card is None:
             return False, ["cannot answer without a grounded card"]
-        if len(citations) < 1:
+        if not isinstance(citations, list) or len(citations) < 1:
             errors.append("answered response must include at least 1 citation")
-        card_text = card.full_text
-        for idx, cite in enumerate(citations):
-            if cite.get("source_id") != card.source_id:
-                errors.append(
-                    f"citations[{idx}].source_id {cite.get('source_id')!r} != expected {card.source_id!r}"
-                )
-            quote = cite.get("quote", "")
-            if quote not in card_text:
-                errors.append(f"citations[{idx}].quote is not a verbatim substring of {card.source_id}")
+        else:
+            card_text = card.full_text
+            for idx, cite in enumerate(citations):
+                if not isinstance(cite, dict):
+                    errors.append(f"citations[{idx}] must be an object")
+                    continue
+                if cite.get("source_id") != card.source_id:
+                    errors.append(f"citations[{idx}].source_id mismatch")
+                quote = cite.get("quote", "")
+                if not isinstance(quote, str) or quote not in card_text:
+                    errors.append(f"citations[{idx}].quote is not a verbatim substring of {card.source_id}")
     else:
-        if len(citations) != 0:
-            errors.append(f"status {status!r} must not fabricate citations (got {len(citations)})")
+        if not isinstance(citations, list) or len(citations) != 0:
+            errors.append("non-answered status must not include citations")
         if status == "ambiguous_question":
             fq = payload.get("follow_up_question")
             if not isinstance(fq, str) or not fq.strip():
