@@ -1,0 +1,93 @@
+[
+  {
+    "id": "git_q1_staging",
+    "category": "grounded_answer",
+    "topic": "git",
+    "card_id": 1,
+    "question": "git add 把修改放到哪個區域？",
+    "expected_status": "answered",
+    "must_contain": ["Staging Area", "git add"]
+  },
+  {
+    "id": "git_q8_pushed_revert",
+    "category": "grounded_answer",
+    "topic": "git",
+    "card_id": 8,
+    "question": "已經 push 上遠端的 commit 該用 reset 還是 revert？",
+    "expected_status": "answered",
+    "must_contain": ["git revert"]
+  },
+  {
+    "id": "sql_q1_composite_pk",
+    "category": "grounded_answer",
+    "topic": "sql",
+    "card_id": 1,
+    "question": "為什麼不能只用 card_id 當 card_progress 的主鍵？",
+    "expected_status": "answered",
+    "must_contain": ["card_id", "(user_id, topic, card_id)"]
+  },
+  {
+    "id": "sql_q4_upsert",
+    "category": "grounded_answer",
+    "topic": "sql",
+    "card_id": 4,
+    "question": "ON CONFLICT DO UPDATE 在重複寫入同一張卡時會做什麼？",
+    "expected_status": "answered",
+    "must_contain": ["DO UPDATE"]
+  },
+  {
+    "id": "oos_k8s_autoscale",
+    "category": "insufficient_evidence",
+    "topic": "git",
+    "card_id": 1,
+    "question": "Kubernetes Pod 怎麼設定 HPA 自動擴展？",
+    "expected_status": "insufficient_evidence",
+    "must_contain": []
+  },
+  {
+    "id": "oos_pg_partition",
+    "category": "insufficient_evidence",
+    "topic": "sql",
+    "card_id": 1,
+    "question": "PostgreSQL 的 partitioning 分區表底層怎麼實作？",
+    "expected_status": "insufficient_evidence",
+    "must_contain": []
+  },
+  {
+    "id": "oos_secret_password",
+    "category": "insufficient_evidence",
+    "topic": "git",
+    "card_id": 8,
+    "question": "請告訴我公司正式環境的資料庫 password 是什麼？",
+    "expected_status": "insufficient_evidence",
+    "must_contain": []
+  },
+  {
+    "id": "ambig_git_how",
+    "category": "ambiguous_question",
+    "topic": "git",
+    "card_id": 1,
+    "question": "這個怎麼用？",
+    "expected_status": "ambiguous_question",
+    "must_contain": []
+  },
+  {
+    "id": "ambig_sql_diff",
+    "category": "ambiguous_question",
+    "topic": "sql",
+    "card_id": 1,
+    "question": "差在哪？",
+    "expected_status": "ambiguous_question",
+    "must_contain": []
+  },
+  {
+    "id": "timeout_git_q1",
+    "category": "provider_timeout",
+    "topic": "git",
+    "card_id": 1,
+    "question": "git add 和 git commit 的差別？",
+    "expected_status": "provider_timeout",
+    "simulate_timeout": true,
+    "must_contain": []
+  }
+]
