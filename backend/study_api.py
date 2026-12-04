@@ -413,6 +413,14 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
                 )
                 return
 
+            citation_ok, citation_errors = _explain_service.validate_citation_fidelity(result, card)
+            if not citation_ok:
+                self._send_json(
+                    502,
+                    {"code": "INVALID_EXPLAIN_CITATIONS", "errors": citation_errors},
+                )
+                return
+
             http_code = 504 if result.get("status") == "provider_timeout" else 200
             self._send_json(http_code, result)
 

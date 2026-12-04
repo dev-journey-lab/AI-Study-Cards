@@ -31,10 +31,42 @@ REQUIRED_KEYS = {
     "latency_ms",
 }
 
+ALLOWED_PROVIDER_KEYS = {
+    "status",
+    "answer",
+    "key_points",
+    "citations",
+    "follow_up_question",
+}
+
+ALLOWED_CITATION_KEYS = {"source_id", "quote"}
+
 AMBIGUOUS_PATTERNS = (
     re.compile(r"^(這個|這張|它|那個|上面)?(是什麼|怎麼用|差在哪|幹嘛的|為什麼|幫我解釋|解釋一下)[？?。!！\s]*$"),
     re.compile(r"^(what|how|why|explain|help)[\s?？!！.]*$", re.IGNORECASE),
 )
+
+GENERIC_STOPWORDS = {
+    "什麼",
+    "怎麼",
+    "為什麼",
+    "請問",
+    "可以",
+    "哪個",
+    "哪些",
+    "哪裡",
+    "這個",
+    "這張",
+    "卡片",
+    "題卡",
+    "一下",
+    "知道",
+    "差別",
+    "不同",
+    "如何",
+    "應該",
+    "什麼時候",
+}
 
 OUT_OF_SCOPE_HINTS = (
     "kubernetes",
@@ -50,6 +82,10 @@ OUT_OF_SCOPE_HINTS = (
     "token",
     "薪水",
     "股價",
+    "作者",
+    "出生",
+    "哪一年",
+    "創辦人",
 )
 
 
@@ -65,8 +101,17 @@ def _extract_terms(text: str) -> set[str]:
     return ascii_terms | cjk_bigrams
 
 
-def _redact_payload(payload: dict) -> dict:
-    cleaned = dict(payload)
+def _sanitize_and_redact_payload(raw: object, elapsed_ms: float) -> dict:
+    """Strictly whitelist allowed response & citation keys and redact secrets."""
+    if not isinstance(raw, dict):
+        return {"latency_ms": elapsed_ms}
+
+    cleaned: dict = {}
+    for key in ALLOWED_PROVIDER_KEYS:
+        if key in raw:
+            cleaned[key] = raw[key]
+    cleaned["latency_ms"] = elapsed_ms
+
     if isinstance(cleaned.get("answer"), str):
         cleaned["answer"] = guardrails.redact_output(cleaned["answer"])
     if isinstance(cleaned.get("key_points"), list):
@@ -80,7 +125,9 @@ def _redact_payload(payload: dict) -> dict:
         new_cites = []
         for cite in cleaned["citations"]:
             if isinstance(cite, dict):
-                c = dict(cite)
+                c = {k: cite[k] for k in ALLOWED_CITATION_KEYS if k in cite}
+                if isinstance(c.get("source_id"), str):
+                    c["source_id"] = guardrails.redact_output(c["source_id"])
                 if isinstance(c.get("quote"), str):
                     c["quote"] = guardrails.redact_output(c["quote"])
                 new_cites.append(c)
@@ -138,8 +185,12 @@ def validate_schema(payload: object) -> tuple[bool, list[str]]:
     return len(errors) == 0, errors
 
 
-def validate_grounding(payload: dict, card: StudyCard | None) -> tuple[bool, list[str]]:
-    """Validate semantic grounding separately from JSON schema."""
+def validate_citation_fidelity(payload: dict, card: StudyCard | None) -> tuple[bool, list[str]]:
+    """Validate citation fidelity and status invariants (separate from JSON schema & semantic correctness).
+
+    Note: Passing citation fidelity proves quotes exist verbatim in the card and non-answered
+    statuses do not fabricate citations; semantic answer correctness is evaluated separately.
+    """
     errors: list[str] = []
     status = payload.get("status")
     citations = payload.get("citations") or []
@@ -169,6 +220,10 @@ def validate_grounding(payload: dict, card: StudyCard | None) -> tuple[bool, lis
     return len(errors) == 0, errors
 
 
+# Backward-compatible alias
+validate_grounding = validate_citation_fidelity
+
+
 def local_grounded_provider(card: StudyCard, question: str, timeout_ms: int = 2000) -> dict:
     """Deterministic zero-dependency explainer grounded strictly in the card text."""
     _ = timeout_ms
@@ -195,10 +250,10 @@ def local_grounded_provider(card: StudyCard, question: str, timeout_ms: int = 20
             "follow_up_question": "如果你想問這張卡本身的觀念或指令，可以換個問法再問一次。",
         }
 
-    # 3. Check lexical grounding overlap between question and card content
-    q_terms = _extract_terms(q_clean)
-    card_terms = _extract_terms(card.full_text)
-    overlap = q_terms & card_terms
+    # 3. Check meaningful lexical overlap (excluding generic stopwords and bare topic name)
+    q_terms = _extract_terms(q_clean) - GENERIC_STOPWORDS - {card.topic.lower()}
+    card_answer_terms = _extract_terms("\n".join([*card.ans, card.code])) - GENERIC_STOPWORDS - {card.topic.lower()}
+    overlap = q_terms & card_answer_terms
     if not overlap:
         return {
             "status": "insufficient_evidence",
@@ -254,7 +309,5 @@ def explain_card(
         }
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
 
-    result = dict(raw)
-    result["latency_ms"] = elapsed_ms
-    result = _redact_payload(result)
+    result = _sanitize_and_redact_payload(raw, elapsed_ms)
     return result, card

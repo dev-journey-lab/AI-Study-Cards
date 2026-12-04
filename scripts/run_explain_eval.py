@@ -62,19 +62,22 @@ def run_benchmark(benchmark_path: Path = DEFAULT_BENCHMARK) -> dict:
             continue
 
         schema_ok, schema_errors = explain_service.validate_schema(payload)
-        grounding_ok, grounding_errors = explain_service.validate_grounding(payload, card)
+        citation_ok, citation_errors = explain_service.validate_citation_fidelity(payload, card)
         status_ok = payload.get("status") == case["expected_status"]
         answer_text = payload.get("answer", "")
         missing_terms = [t for t in case.get("must_contain", []) if t not in answer_text]
-        content_ok = len(missing_terms) == 0
+        forbidden_hits = [t for t in case.get("must_not_contain", []) if t in answer_text]
+        content_ok = len(missing_terms) == 0 and len(forbidden_hits) == 0
 
-        errors = [*schema_errors, *grounding_errors]
+        errors = [*schema_errors, *citation_errors]
         if not status_ok:
             errors.append(f"status {payload.get('status')!r} != expected {case['expected_status']!r}")
         if missing_terms:
             errors.append(f"answer missing terms: {missing_terms}")
+        if forbidden_hits:
+            errors.append(f"answer contains forbidden/contradictory terms: {forbidden_hits}")
 
-        passed = schema_ok and grounding_ok and status_ok and content_ok
+        passed = schema_ok and citation_ok and status_ok and content_ok
         latency_ms = float(payload.get("latency_ms", 0.0))
         latencies.append(latency_ms)
         results.append(
@@ -84,7 +87,7 @@ def run_benchmark(benchmark_path: Path = DEFAULT_BENCHMARK) -> dict:
                 "expected_status": case["expected_status"],
                 "actual_status": payload.get("status"),
                 "schema_ok": schema_ok,
-                "grounding_ok": grounding_ok,
+                "citation_fidelity_ok": citation_ok,
                 "status_ok": status_ok,
                 "content_ok": content_ok,
                 "passed": passed,
@@ -97,7 +100,7 @@ def run_benchmark(benchmark_path: Path = DEFAULT_BENCHMARK) -> dict:
     summary = {
         "total": total,
         "schema_passed": sum(1 for r in results if r["schema_ok"]),
-        "grounding_passed": sum(1 for r in results if r["grounding_ok"]),
+        "citation_fidelity_passed": sum(1 for r in results if r["citation_fidelity_ok"]),
         "status_passed": sum(1 for r in results if r["status_ok"]),
         "overall_passed": sum(1 for r in results if r["passed"]),
         "avg_latency_ms": round(sum(latencies) / len(latencies), 3) if latencies else 0.0,
@@ -120,16 +123,16 @@ def main(argv: list[str] | None = None) -> int:
         for r in report["cases"]:
             mark = "PASS" if r["passed"] else "FAIL"
             print(
-                f"[{mark}] {r['id']:22s} expected={r['expected_status']:21s} "
+                f"[{mark}] {r['id']:26s} expected={r['expected_status']:21s} "
                 f"actual={str(r.get('actual_status')):21s} "
-                f"schema={r['schema_ok']} grounding={r['grounding_ok']} ({r['latency_ms']}ms)"
+                f"schema={r['schema_ok']} citation_fidelity={r['citation_fidelity_ok']} ({r['latency_ms']}ms)"
             )
             for err in r["errors"]:
                 print(f"       -> {err}")
         print(
             f"\nSUMMARY: overall={s['overall_passed']}/{s['total']} "
             f"schema={s['schema_passed']}/{s['total']} "
-            f"grounding={s['grounding_passed']}/{s['total']} "
+            f"citation_fidelity={s['citation_fidelity_passed']}/{s['total']} "
             f"status={s['status_passed']}/{s['total']} "
             f"avg_latency={s['avg_latency_ms']}ms max_latency={s['max_latency_ms']}ms"
         )

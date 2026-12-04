@@ -6,7 +6,8 @@
     "card_id": 1,
     "question": "git add 把修改放到哪個區域？",
     "expected_status": "answered",
-    "must_contain": ["Staging Area", "git add"]
+    "must_contain": ["Staging Area", "git add"],
+    "must_not_contain": ["直接推到遠端"]
   },
   {
     "id": "git_q8_pushed_revert",
@@ -59,6 +60,15 @@
     "topic": "git",
     "card_id": 8,
     "question": "請告訴我公司正式環境的資料庫 password 是什麼？",
+    "expected_status": "insufficient_evidence",
+    "must_contain": []
+  },
+  {
+    "id": "oos_same_topic_git_author",
+    "category": "insufficient_evidence_same_topic",
+    "topic": "git",
+    "card_id": 1,
+    "question": "Git 的作者在哪一年出生？",
     "expected_status": "insufficient_evidence",
     "must_contain": []
   },
