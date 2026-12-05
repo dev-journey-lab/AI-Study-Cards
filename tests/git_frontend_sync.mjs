@@ -129,6 +129,7 @@ globalThis.__test = {
   nextCard,
   setCategory,
   askExplainCard,
+  handleExplainInputKeydown,
 };`,
     ctx,
     { filename: "git_mobile_study.html" }
@@ -807,6 +808,72 @@ async function testExplainEscapesHtmlInAnswerAndCitations() {
   assert.match(html, /&lt;script&gt;evil\(\)&lt;\/script&gt;/);
 }
 
+async function testExplainInputEnterSkipsImeComposingAndSubmitsAfterComposition() {
+  let explainCalls = 0;
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: {} });
+      }
+      if (method === "POST" && url === "/api/explain") {
+        explainCalls++;
+        return jsonResponse(200, {
+          status: "answered",
+          answer: "根據題卡 git:Q1：暫存區說明。",
+          key_points: ["Staging Area"],
+          citations: [{ source_id: "git:Q1", quote: "2. Staging Area（暫存區 / Index）" }],
+          follow_up_question: null,
+          latency_ms: 0.2,
+        });
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+  h.getEl("explain-input").value = "暫存區是什麼？";
+
+  // 1. IME composing Enter (isComposing: true) must NOT preventDefault or submit
+  let prevented1 = false;
+  const sent1 = h.api.handleExplainInputKeydown({
+    key: "Enter",
+    isComposing: true,
+    keyCode: 13,
+    preventDefault: () => { prevented1 = true; },
+  });
+  assert.equal(sent1, false);
+  assert.equal(prevented1, false);
+  assert.equal(explainCalls, 0);
+
+  // 2. Safari/legacy IME keyCode 229 must NOT preventDefault or submit
+  let prevented2 = false;
+  const sent2 = h.api.handleExplainInputKeydown({
+    key: "Enter",
+    isComposing: false,
+    keyCode: 229,
+    preventDefault: () => { prevented2 = true; },
+  });
+  assert.equal(sent2, false);
+  assert.equal(prevented2, false);
+  assert.equal(explainCalls, 0);
+
+  // 3. Regular Enter after composition submits exactly once
+  let prevented3 = false;
+  const sent3 = h.api.handleExplainInputKeydown({
+    key: "Enter",
+    isComposing: false,
+    keyCode: 13,
+    preventDefault: () => { prevented3 = true; },
+  });
+  assert.equal(sent3, true);
+  assert.equal(prevented3, true);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(explainCalls, 1);
+}
+
 await testInitialSyncBlocksEarlyClick();
 await testPutAndDeleteErrorsNotSilentlyCommitted();
 await testPutFollowedImmediatelyByDeleteIsSerialized();
@@ -824,4 +891,5 @@ await testExplainPanelHiddenInStaticModeAndShownInApiMode();
 await testExplainCardRendersAnswerCitationsAmbiguousAndTimeout();
 await testExplainStaleResponseIgnoredAfterCardSwitch();
 await testExplainEscapesHtmlInAnswerAndCitations();
-console.log("git_frontend_sync: 17/17 scenarios passed");
+await testExplainInputEnterSkipsImeComposingAndSubmitsAfterComposition();
+console.log("git_frontend_sync: 18/18 scenarios passed");

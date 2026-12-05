@@ -828,7 +828,7 @@
         <div class="explain-form">
           <input id="explain-input" class="explain-input" type="text" maxlength="500"
             placeholder="針對這張卡提問，例如：git add 放到哪個區域？"
-            onkeydown="if (event.key === 'Enter') { event.preventDefault(); askExplainCard(); }" />
+            onkeydown="handleExplainInputKeydown(event)" />
           <button id="btn-explain-ask" class="btn btn-primary" style="padding:10px 14px;white-space:nowrap;" onclick="askExplainCard()">提問</button>
         </div>
         <div id="explain-result" class="explain-result hidden" role="status" aria-live="polite"></div>
@@ -2027,6 +2027,17 @@ Your branch is up to date with 'origin/main'.</pre>
         ${latencyHtml}
       `;
       box.classList.remove("hidden");
+    }
+
+    function handleExplainInputKeydown(event) {
+      if (!event) return false;
+      if (event.isComposing || event.keyCode === 229) return false;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        askExplainCard();
+        return true;
+      }
+      return false;
     }
 
     async function askExplainCard() {
