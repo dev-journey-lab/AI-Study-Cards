@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>結構化輸出、引用忠實度與 AI 評測 — 手機隨身學習冊</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --card-alt: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #9333ea;
+      --primary-fg: #ffffff;
+      --primary-soft: #f3e8ff;
+      --success: #16a34a;
+      --success-soft: #dcfce7;
+      --warning: #d97706;
+      --warning-soft: #fef3c7;
+      --code-bg: #1e293b;
+      --code-fg: #e2e8f0;
+      --shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --card-alt: #334155;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --primary: #c084fc;
+        --primary-fg: #0f172a;
+        --primary-soft: rgba(192, 132, 252, 0.2);
+        --success: #22c55e;
+        --success-soft: rgba(34, 197, 94, 0.2);
+        --warning: #f59e0b;
+        --warning-soft: rgba(245, 158, 11, 0.2);
+        --code-bg: #020617;
+        --code-fg: #e2e8f0;
+        --shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-alt: #334155;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #c084fc;
+      --primary-fg: #0f172a;
+      --primary-soft: rgba(192, 132, 252, 0.2);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.2);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.2);
+      --code-bg: #020617;
+      --code-fg: #e2e8f0;
+      --shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      padding: env(safe-area-inset-top, 12px) 14px env(safe-area-inset-bottom, 84px) 14px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Helvetica Neue", sans-serif;
+      font-size: 16px;
+      line-height: 1.55;
+    }
+
+    .container { max-width: 600px; margin: 0 auto; }
+
+    .header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 12px 0 10px 0; border-bottom: 1px solid var(--border); margin-bottom: 12px;
+    }
+    .header-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .back-btn {
+      text-decoration: none; background: var(--card); border: 1px solid var(--border);
+      color: var(--text); border-radius: 8px; padding: 5px 9px; font-size: 13px; font-weight: 600; white-space: nowrap;
+    }
+    .title { font-size: 17px; font-weight: 700; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .badge-progress {
+      font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 999px;
+      background: var(--primary-soft); color: var(--primary); white-space: nowrap;
+    }
+    .icon-btn {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      border-radius: 8px; padding: 6px 9px; font-size: 13px; cursor: pointer;
+    }
+
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+      background: var(--card-alt); padding: 4px; border-radius: 12px; margin-bottom: 12px;
+    }
+    .tab-btn {
+      border: none; background: transparent; color: var(--muted);
+      font-size: 13px; font-weight: 600; padding: 9px 2px; border-radius: 9px; cursor: pointer; white-space: nowrap;
+    }
+    .tab-btn.active { background: var(--card); color: var(--primary); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
+
+    .cat-bar { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 12px; scrollbar-width: none; }
+    .cat-bar::-webkit-scrollbar { display: none; }
+    .cat-pill {
+      white-space: nowrap; border: 1px solid var(--border); background: var(--card); color: var(--muted);
+      padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .cat-pill.active { border-color: var(--primary); background: var(--primary); color: var(--primary-fg); }
+
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px 16px; box-shadow: var(--shadow); margin-bottom: 14px;
+    }
+    .card-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
+    .meta-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .q-num { font-size: 12px; font-weight: 700; color: var(--primary); background: var(--primary-soft); padding: 3px 8px; border-radius: 6px; }
+    .q-cat { font-size: 12px; color: var(--muted); background: var(--card-alt); padding: 3px 8px; border-radius: 6px; }
+    .status-tag { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; }
+    .status-mastered { background: var(--success-soft); color: var(--success); }
+    .status-review { background: var(--warning-soft); color: var(--warning); }
+
+    .question-text { font-size: 18px; font-weight: 700; line-height: 1.45; margin-bottom: 12px; }
+    .hint-box {
+      background: var(--card-alt); border-left: 3px solid var(--primary);
+      padding: 10px 12px; border-radius: 0 8px 8px 0; font-size: 14px; color: var(--muted); margin-bottom: 12px;
+    }
+    .reveal-box {
+      border: 1.5px dashed var(--border); border-radius: 12px; padding: 26px 16px;
+      text-align: center; cursor: pointer; background: var(--card-alt); margin-top: 8px;
+    }
+    .reveal-title { font-size: 16px; font-weight: 700; color: var(--primary); margin-bottom: 4px; }
+    .reveal-sub { font-size: 13px; color: var(--muted); }
+
+    .answer-box { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 8px; }
+    .answer-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px; font-size: 14px; font-weight: 700; color: var(--primary);
+    }
+    .answer-point { margin-bottom: 10px; font-size: 15px; }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em;
+      background: var(--card-alt); padding: 2px 5px; border-radius: 4px;
+    }
+    pre.code-block {
+      background: var(--code-bg); color: var(--code-fg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px; line-height: 1.45; padding: 12px; border-radius: 10px;
+      overflow-x: auto; margin: 10px 0 0 0;
+    }
+
+    .action-grid { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .grade-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      font-size: 15px; font-weight: 600; padding: 12px 10px; border-radius: 12px; cursor: pointer; text-align: center;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .btn-success { background: var(--success-soft); color: var(--success); border-color: transparent; }
+    .btn-warning { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
+
+    .list-item {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px; margin-bottom: 10px; box-shadow: var(--shadow);
+    }
+    .list-q-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; cursor: pointer; }
+    .list-q-title { font-size: 16px; font-weight: 700; margin-top: 6px; }
+
+    .swipe-tip { text-align: center; font-size: 12px; color: var(--muted); margin-top: 10px; }
+    .hidden { display: none !important; }
+
+    .unit-goal {
+      background: var(--primary-soft); color: var(--text);
+      border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-top: 8px;
+    }
+    .step-pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; scrollbar-width: none; }
+    .step-pills::-webkit-scrollbar { display: none; }
+    .step-pill {
+      white-space: nowrap; border: 1px solid var(--border); background: var(--card-alt);
+      color: var(--muted); padding: 6px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .step-pill.active { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .step-pill.done { background: var(--success-soft); border-color: transparent; color: var(--success); }
+    .step-label { font-size: 13px; font-weight: 700; color: var(--primary); margin-bottom: 6px; }
+    .step-op { font-size: 17px; font-weight: 700; margin-bottom: 8px; line-height: 1.4; }
+    .step-explain { margin-top: 12px; font-size: 15px; line-height: 1.55; }
+
+    .cmd-details {
+      margin-top: 12px; background: var(--card-alt); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 12px; font-size: 13px;
+    }
+    .cmd-details summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+
+    .choice-list { display: grid; gap: 8px; margin-top: 12px; }
+    .choice-btn {
+      width: 100%; text-align: left; border: 1px solid var(--border); background: var(--card-alt);
+      color: var(--text); font-size: 14px; font-weight: 600; padding: 12px 14px;
+      border-radius: 12px; cursor: pointer; line-height: 1.45;
+    }
+    .choice-btn.correct { background: var(--success-soft); border-color: var(--success); color: var(--text); }
+    .choice-btn.wrong { background: var(--warning-soft); border-color: var(--warning); color: var(--text); }
+
+    .feedback-box { margin-top: 12px; padding: 12px 14px; border-radius: 12px; font-size: 14px; line-height: 1.55; }
+    .feedback-ok { background: var(--success-soft); border: 1px solid var(--success); }
+    .feedback-warn { background: var(--warning-soft); border: 1px solid var(--warning); }
+
+    .step-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+    table.cmp-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    table.cmp-table th, table.cmp-table td { border: 1px solid var(--border); padding: 7px 8px; text-align: left; }
+    table.cmp-table th { background: var(--card-alt); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="header-left">
+        <a href="index.html" class="back-btn">← 目錄</a>
+        <h1 class="title">🤖 結構化輸出與 AI 評測</h1>
+      </div>
+      <div class="header-actions">
+        <span id="progress-badge" class="badge-progress">已記住 0 / 8</span>
+        <button onclick="toggleTheme()" class="icon-btn" title="切換深淺色">🌓</button>
+        <button onclick="resetAll()" class="icon-btn" title="重置進度">重置</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button id="tab-unit" class="tab-btn active" onclick="switchMode('unit')">📖 單元教學</button>
+      <button id="tab-flashcard" class="tab-btn" onclick="switchMode('flashcard')">🗂 單卡測驗</button>
+      <button id="tab-list" class="tab-btn" onclick="switchMode('list')">📋 題庫全覽</button>
+      <button id="tab-arch" class="tab-btn" onclick="switchMode('arch')">🏗 流程總覽</button>
+    </div>
+
+    <div id="cat-bar" class="cat-bar hidden">
+      <button id="cat-all" class="cat-pill active" onclick="setCategory('all')">全部 (8)</button>
+      <button id="cat-schema" class="cat-pill" onclick="setCategory('schema')">結構化輸出 (3)</button>
+      <button id="cat-citation" class="cat-pill" onclick="setCategory('citation')">引用忠實度 (2)</button>
+      <button id="cat-eval" class="cat-pill" onclick="setCategory('eval')">評測與降級 (3)</button>
+      <button id="cat-review" class="cat-pill" onclick="setCategory('review')">待複習 (0)</button>
+    </div>
+
+    <!-- VIEW 0: Interactive Unit -->
+    <div id="view-unit">
+      <div class="card">
+        <div class="card-meta">
+          <div class="meta-left">
+            <span class="q-num">階段 5・AI 核心單元 1 / 1</span>
+            <span class="q-cat">解釋這張卡 × 11 題評測・6～8 分鐘</span>
+            <span id="unit-status-tag" class="status-tag hidden"></span>
+          </div>
+          <span id="unit-summary-badge" class="q-cat">學完 0 / 1 單元</span>
+        </div>
+        <div class="question-text" style="margin-bottom:6px;">結構化輸出、引用忠實度與 AI 評測：三關抓出假引用與矛盾回答</div>
+        <div class="unit-goal">
+          <b>核心原理：</b>把「JSON Schema」、「引用忠實度」與「內容評測」拆成三道獨立關卡；固定互動案例在 GitHub Pages 也能完整練習，本機再跑 <code>run_explain_eval.py</code> 實測 11 題報表。
+        </div>
+      </div>
+
+      <div class="card">
+        <div id="eval-step-pills" class="step-pills"></div>
+        <div id="eval-body"></div>
+        <div class="step-nav">
+          <button id="btn-eval-prev" class="btn" onclick="prevEvalStep()">← 上一步</button>
+          <button id="btn-eval-next" class="btn btn-primary" onclick="nextEvalStep()">下一步 →</button>
+        </div>
+        <details class="cmd-details">
+          <summary>🎯 本機實作交件指令（點此展開 11 題評測與測試指令）</summary>
+          <div style="margin-top:8px;">
+            在本機跑一次 11 題基準評測與自動化測試，確認 <code>schema=11/11</code>、<code>citation_fidelity=11/11</code>、<code>status=11/11</code>，並確認捏造引文會由 <code>/api/explain</code> 回傳 <code>502</code>。
+          </div>
+          <pre class="code-block"># 1. 跑 11 題可重跑評測基準（文字報表）
+python3 scripts/run_explain_eval.py
+
+# 2. 輸出 JSON 報表（方便改動前後 diff 比較）
+python3 scripts/run_explain_eval.py --json
+
+# 3. 跑「解釋這張卡」單元與 HTTP 整合測試（含 502 捏造引文攔截與矛盾答案）
+python3 -m unittest tests/test_explain_eval.py -v</pre>
+        </details>
+      </div>
+    </div>
+
+    <!-- VIEW 1: Flashcards -->
+    <div id="view-flashcard" class="hidden">
+      <div id="touch-card" class="card">
+        <div class="card-meta">
+          <div class="meta-left">
+            <span id="c-index" class="q-num">Q1 (1/8)</span>
+            <span id="c-cat" class="q-cat">結構化輸出</span>
+            <span id="c-status" class="status-tag hidden"></span>
+          </div>
+          <button id="btn-hint" class="icon-btn" onclick="toggleHint()">💡 提示</button>
+        </div>
+
+        <div id="c-question" class="question-text"></div>
+        <div id="c-hint" class="hint-box hidden"></div>
+
+        <div id="c-reveal" class="reveal-box" onclick="toggleAnswer()">
+          <div class="reveal-title">🔒 答案已隱藏（先在腦中回想）</div>
+          <div class="reveal-sub">點一下這裡打開答案</div>
+        </div>
+
+        <div id="c-answer" class="answer-box hidden">
+          <div class="answer-header">
+            <span>✓ 標準解析與記憶重點</span>
+            <span onclick="toggleAnswer()" style="color:var(--muted);font-weight:500;text-decoration:underline;cursor:pointer;">收起答案</span>
+          </div>
+          <div id="c-answer-points"></div>
+          <pre id="c-code" class="code-block hidden"></pre>
+        </div>
+      </div>
+
+      <div class="action-grid">
+        <button class="btn" onclick="prevCard()">← 上一題</button>
+        <button id="btn-main-toggle" class="btn btn-primary" onclick="toggleAnswer()">👁 打開答案</button>
+        <button class="btn" onclick="nextCard()">下一題 →</button>
+      </div>
+
+      <div class="grade-grid">
+        <button class="btn btn-warning" onclick="markStatus('review')">↻ 待複習</button>
+        <button class="btn btn-success" onclick="markStatus('mastered')">✓ 已記住（下一題）</button>
+      </div>
+
+      <div class="swipe-tip">💡 支援手機左右滑動換題・進度自動儲存於瀏覽器</div>
+    </div>
+
+    <!-- VIEW 2: List -->
+    <div id="view-list" class="hidden">
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px;">
+        <button class="icon-btn" onclick="toggleAllList(false)">🙈 全部隱藏</button>
+        <button class="icon-btn" onclick="toggleAllList(true)">👁 全部打開</button>
+      </div>
+      <div id="list-container"></div>
+    </div>
+
+    <!-- VIEW 3: Architecture -->
+    <div id="view-arch" class="hidden">
+      <div class="card">
+        <div class="q-num" style="display:inline-block;margin-bottom:8px;">1. 「解釋這張卡」三關驗收管線</div>
+        <div class="question-text" style="font-size:16px;">先驗結構、再驗引文逐字存在、最後由評測抓語意矛盾</div>
+        <pre class="code-block">POST /api/explain {"topic":"git","card_id":1,"question":"..."}
+   ▼
+[輸出白名單 + 密鑰脫敏] _sanitize_and_redact_payload()
+   ▼
+[第 1 關：JSON Schema] validate_schema()
+   └─ 缺欄位／型別錯／非 dict ──▶ 502 INVALID_EXPLAIN_OUTPUT（固定訊息）
+   ▼
+[第 2 關：引用忠實度] validate_citation_fidelity()
+   └─ 捏造引文／非 answered 卻附引文 ──▶ 502 INVALID_EXPLAIN_CITATIONS
+   ▼
+[上線前離線評測：第 3 關] scripts/run_explain_eval.py（11 題基準）
+   └─ 檢查 status + must_contain + must_not_contain ──▶ 抓出「引文對但答案矛盾」</pre>
+      </div>
+
+      <div class="card">
+        <div class="q-num" style="display:inline-block;margin-bottom:8px;">2. 三個代表案例在各關的結果對照</div>
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th>案例</th>
+              <th>Schema</th>
+              <th>引用忠實度</th>
+              <th>內容評測</th>
+              <th>最終結果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1. 格式與內容皆正確</td>
+              <td>通過</td>
+              <td>通過</td>
+              <td>通過</td>
+              <td><code>200 answered</code></td>
+            </tr>
+            <tr>
+              <td>2. JSON 合規但捏造引文</td>
+              <td>通過</td>
+              <td><b>失敗</b></td>
+              <td>不放行</td>
+              <td><code>502</code> 攔截</td>
+            </tr>
+            <tr>
+              <td>3. 引文逐字對但答案矛盾</td>
+              <td>通過</td>
+              <td>通過</td>
+              <td><b>失敗</b></td>
+              <td>評測標記 <code>content_ok: false</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CARDS = [
+      {
+        id: 1,
+        cat: "schema",
+        catName: "結構化輸出",
+        q: "為什麼 AI 產品不能只做「JSON 格式正確（Schema）」驗證，還必須分開做「引用忠實度」與「內容評測」？",
+        hint: "格式正確只保證程式不會 JSON.parse 崩潰，不保證模型說的是真話。",
+        ans: [
+          "• <b>JSON Schema 只管形狀</b>：就算模型編造不存在的引文，或寫出與事實相反的回答，只要欄位齊全、型別正確，Schema 依然會亮綠燈。",
+          "• <b>分層驗收才能定位問題</b>：拆成 Schema、引用忠實度與內容評測三關，失敗時才知道是格式壞掉、引文捏造，還是語意答錯。"
+        ],
+        code: "validate_schema(payload)              # 第 1 關：結構與型別\nvalidate_citation_fidelity(payload, c) # 第 2 關：引文逐字存在\nrun_explain_eval.py                    # 第 3 關：內容與狀態評測"
+      },
+      {
+        id: 2,
+        cat: "schema",
+        catName: "結構化輸出",
+        q: "供應商回傳非物件（如 None）或夾帶未宣告的額外欄位時，為什麼要先白名單化再脫敏？",
+        hint: "直接 dict(None) 會讓伺服器崩潰斷線；多餘欄位則可能繞過脫敏外洩資訊。",
+        ans: [
+          "• <b>先檢查型別防斷線</b>：若供應商回傳 <code>None</code> 或純字串，先攔截轉成不合規結果，讓端點穩定回傳結構化 <code>502</code>，不讓連線意外中斷。",
+          "• <b>只保留允許欄位</b>：在 <code>_sanitize_and_redact_payload()</code> 裡明確只複製允許的頂層鍵與引用鍵，再對每個字串欄位跑密鑰脫敏，防止未受控欄位偷渡敏感資料。"
+        ],
+        code: "ALLOWED_PROVIDER_KEYS = {\"status\", \"answer\", \"key_points\", \"citations\", \"follow_up_question\"}\nALLOWED_CITATION_KEYS = {\"source_id\", \"quote\"}"
+      },
+      {
+        id: 3,
+        cat: "schema",
+        catName: "結構化輸出",
+        q: "為什麼 /api/explain 在驗證失敗回傳 502 時，應該使用固定錯誤訊息而不是回顯供應商原文？",
+        hint: "供應商的異常輸出裡可能藏有內部提示詞、金鑰或原始堆疊。",
+        ans: [
+          "• <b>避免敏感資訊經由錯誤訊息外洩</b>：如果把非法的 <code>status</code> 或原始欄位值拼進錯誤字串回傳給前端，等於開了一條旁路把未受控內容洩漏出去。",
+          "• <b>對外固定、對內排查</b>：HTTP 回應只回 <code>{\"code\": \"INVALID_EXPLAIN_OUTPUT\", \"message\": \"explain output failed schema validation\"}</code>，詳細原因留在本機測試或安全日誌中排查。"
+        ],
+        code: "self._send_json(502, {\n  \"code\": \"INVALID_EXPLAIN_OUTPUT\",\n  \"message\": \"explain output failed schema validation\"\n})"
+      },
+      {
+        id: 4,
+        cat: "citation",
+        catName: "引用忠實度",
+        q: "為什麼「引文逐字存在於題卡（Citation Fidelity）」通過，回答仍可能是錯的？",
+        hint: "模型可能貼上真的暫存區引文，但結論卻寫「git add 會直接推到遠端」。",
+        ans: [
+          "• <b>逐字比對只證明「引文沒造假」</b>：<code>quote in card.full_text</code> 只能擋下捏造引文，無法判斷 <code>answer</code> 是否正確推論或曲解了引文。",
+          "• <b>必須靠內容評測抓語意矛盾</b>：在 <code>run_explain_eval.py</code> 中搭配 <code>must_contain</code>、<code>must_not_contain</code>（或人工／裁判模型檢查），才能把「引用正確但答案矛盾」標成 <code>content_ok: false</code>。"
+        ],
+        code: "# 引用逐字正確但答案矛盾 -> schema=True, citation_fidelity=True, content_ok=False"
+      },
+      {
+        id: 5,
+        cat: "citation",
+        catName: "引用忠實度",
+        q: "當狀態是 insufficient_evidence、ambiguous_question 或 provider_timeout 時，為什麼規定 citations 必須是空陣列 []？",
+        hint: "拒答、追問或逾時都沒有給出依據性答案，附上引文只會誤導使用者。",
+        ans: [
+          "• <b>避免「假裝有查到資料」的錯覺</b>：若系統其實沒找到依據或已經逾時，卻硬塞一段卡片引文，會讓使用者誤以為答案有所本。",
+          "• <b>同時驗證狀態不變量</b>：<code>validate_citation_fidelity()</code> 強制規定非 <code>answered</code> 狀態 <code>len(citations) == 0</code>，且 <code>ambiguous_question</code> 必須附上非空的 <code>follow_up_question</code>。"
+        ],
+        code: "if status != \"answered\" and len(citations) != 0:\n    errors.append(\"non-answered status must not include citations\")"
+      },
+      {
+        id: 6,
+        cat: "eval",
+        catName: "評測與降級",
+        q: "為什麼問 Git Q1「Git 的作者在哪一年出生？」這類「同主題但題卡沒寫」的問題特別容易誤答？",
+        hint: "問題裡出現了主題關鍵字 Git，單純做關鍵字重疊很容易誤判為有資料。",
+        ans: [
+          "• <b>主題詞重疊會造成假陽性</b>：如果只看問題和卡片有沒有共同詞，光靠 <code>Git</code> 兩字就會命中，系統就會硬吐出暫存區說明答非所問。",
+          "• <b>排除主題泛詞並加入評測案例</b>：過濾掉泛用疑問詞與單純主題名，並把「同主題但題卡無資料」放進 <code>explain_benchmark.json</code>（<code>oos_same_topic_git_author</code>），每次修改都能自動回歸檢查。"
+        ],
+        code: "# evals/explain_benchmark.json\n{\"id\": \"oos_same_topic_git_author\", \"question\": \"Git 的作者在哪一年出生？\", \"expected_status\": \"insufficient_evidence\"}"
+      },
+      {
+        id: 7,
+        cat: "eval",
+        catName: "評測與降級",
+        q: "為什麼 AI 評測基準（Benchmark）不能只放「能回答的正常題」，還必須包含無資料、模糊與逾時案例？",
+        hint: "線上最常出事的往往不是順風題，而是模型硬掰、不追問或超時卡死。",
+        ans: [
+          "• <b>四類情境各自守不同風險</b>：可回答題測正確率、無資料題測是否會胡謅（幻覺）、模糊題測是否會先追問、逾時題測是否優雅降級回傳 <code>504</code>。",
+          "• <b>讓每次改動都有前後對照</b>：跑 <code>python3 scripts/run_explain_eval.py --json</code> 就能比較修改前後的通過率與延遲，避免修好 A 卻弄壞 B。"
+        ],
+        code: "python3 scripts/run_explain_eval.py\n# SUMMARY: overall=11/11 schema=11/11 citation_fidelity=11/11 status=11/11"
+      },
+      {
+        id: 8,
+        cat: "eval",
+        catName: "評測與降級",
+        q: "什麼時候先用固定題卡做結構化輸出與評測，什麼時候才應該加入 RAG 檢索？",
+        hint: "先有可重跑的評測證據，再依瓶頸決定要不要增加系統複雜度。",
+        ans: [
+          "• <b>先固定單卡把契約與評測跑穩</b>：先把輸出格式、引用驗證、拒答與逾時降級做對，建立可重跑的基準分數。",
+          "• <b>等「跨多卡找不到相關段落」成為瓶頸再加 RAG</b>：一旦引入檢索，就要把「檢索有沒有找對卡片／段落（Retrieval）」和「回答有沒有用對段落（Generation）」分開量測。"
+        ],
+        code: "# 先有基準 -> 找最大失敗類 -> 再決定要不要加 RAG 或調整 Prompt"
+      }
+    ];
+
+    const STORAGE_KEY = "agy_aieval_flashcards_v1";
+    const UNIT_STORAGE_KEY = "agy_aieval_units_v1";
+    const THEME_KEY = "agy_study_theme_v1";
+
+    let statusMap = {};
+    let unitMap = {};
+    let listOpenMap = {};
+    let currentMode = "unit";
+    let currentCat = "all";
+    let currentIdx = 0;
+    let showAns = false;
+    let showHint = false;
+    let evalStep = 0;
+    let case2Pick = null;
+    let case3Pick = null;
+    let evalQuiz = null;
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function readJsonMap(key) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(key) || "{}");
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    try {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+      statusMap = readJsonMap(STORAGE_KEY);
+      unitMap = readJsonMap(UNIT_STORAGE_KEY);
+    } catch (_) {}
+
+    function saveCardStatus(cardId, state) {
+      const latest = readJsonMap(STORAGE_KEY);
+      latest[cardId] = state;
+      statusMap = latest;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(statusMap)); } catch (_) {}
+    }
+
+    function saveUnitDone(unitId) {
+      const latest = readJsonMap(UNIT_STORAGE_KEY);
+      latest[unitId] = true;
+      unitMap = latest;
+      try { localStorage.setItem(UNIT_STORAGE_KEY, JSON.stringify(unitMap)); } catch (_) {}
+    }
+
+    function getFiltered() {
+      if (currentCat === "all") return CARDS;
+      if (currentCat === "review") return CARDS.filter(c => statusMap[c.id] === "review");
+      return CARDS.filter(c => c.cat === currentCat);
+    }
+
+    function updateBadges() {
+      const mastered = Object.values(statusMap).filter(v => v === "mastered").length;
+      const review = Object.values(statusMap).filter(v => v === "review").length;
+      const unitsDone = Object.values(unitMap).filter(Boolean).length;
+      document.getElementById("progress-badge").textContent = `已記住 ${mastered} / ${CARDS.length}`;
+      document.getElementById("cat-review").textContent = `待複習 (${review})`;
+      const ub = document.getElementById("unit-summary-badge");
+      if (ub) ub.textContent = `學完 ${unitsDone} / 1 單元`;
+      const st = document.getElementById("unit-status-tag");
+      if (st) {
+        if (unitMap.unit1) {
+          st.textContent = "✓ 已完成";
+          st.className = "status-tag status-mastered";
+        } else {
+          st.className = "status-tag hidden";
+        }
+      }
+    }
+
+    function switchMode(mode) {
+      currentMode = mode;
+      ["unit", "flashcard", "list", "arch"].forEach(m => {
+        document.getElementById(`tab-${m}`).classList.toggle("active", m === mode);
+        document.getElementById(`view-${m}`).classList.toggle("hidden", m !== mode);
+      });
+      document.getElementById("cat-bar").classList.toggle("hidden", mode === "arch" || mode === "unit");
+      if (mode === "unit") renderEvalUnit();
+      if (mode === "flashcard") renderCard();
+      if (mode === "list") renderList();
+    }
+
+    function setCategory(cat) {
+      currentCat = cat;
+      currentIdx = 0;
+      showAns = false;
+      showHint = false;
+      ["all", "schema", "citation", "eval", "review"].forEach(c => {
+        document.getElementById(`cat-${c}`).classList.toggle("active", c === cat);
+      });
+      if (currentMode === "flashcard") renderCard();
+      if (currentMode === "list") renderList();
+    }
+
+    function reviewEvalCards() {
+      switchMode("flashcard");
+      setCategory("all");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function setEvalStep(idx) { evalStep = Math.max(0, Math.min(4, idx)); renderEvalUnit(); }
+    function prevEvalStep() { if (evalStep > 0) setEvalStep(evalStep - 1); }
+    function nextEvalStep() { if (evalStep < 4) setEvalStep(evalStep + 1); }
+    function pickCase2(c) { case2Pick = c; renderEvalUnit(); }
+    function pickCase3(c) { case3Pick = c; renderEvalUnit(); }
+    function pickEvalQuiz(c) {
+      evalQuiz = c;
+      if (c === 0) { saveUnitDone("unit1"); }
+      renderEvalUnit();
+    }
+
+    function renderEvalUnit() {
+      updateBadges();
+      const labels = ["1. 正常過關", "2. 捏造引文", "3. 矛盾回答", "4. 11 題報表", "5. 單元驗收"];
+      document.getElementById("eval-step-pills").innerHTML = labels.map((lb, i) => {
+        const cls = i === evalStep ? "step-pill active" : (i === 4 && unitMap.unit1) ? "step-pill done" : "step-pill";
+        return `<button class="${cls}" onclick="setEvalStep(${i})">${lb}</button>`;
+      }).join("");
+
+      const body = document.getElementById("eval-body");
+      if (evalStep === 0) {
+        body.innerHTML = `
+          <div class="step-label">步驟 1 / 5・案例 1：格式與內容都正確（三關全過）</div>
+          <div class="step-op">提問 <code>git:Q1</code>：「git add 把修改放到哪個區域？」</div>
+          <pre class="code-block">POST /api/explain -> 200 OK
+{
+  "status": "answered",
+  "answer": "根據題卡 git:Q1：2. Staging Area（暫存區 / Index）：透過 git add 挑選「準備打包進下次提交」的變更。",
+  "citations": [
+    {"source_id": "git:Q1", "quote": "2. Staging Area（暫存區 / Index）：透過 git add 挑選「準備打包進下次提交」的變更。"}
+  ],
+  "follow_up_question": null,
+  "latency_ms": 0.27
+}</pre>
+          <div class="step-explain">這筆回應依序通過 <b>第 1 關 JSON Schema</b>（欄位型別齊全）、<b>第 2 關引用忠實度</b>（<code>quote</code> 逐字存在於 <code>git:Q1</code>）與 <b>第 3 關內容評測</b>（含 <code>Staging Area</code> 與 <code>git add</code>，無矛盾詞）。</div>
+        `;
+      } else if (evalStep === 1) {
+        const fb = case2Pick !== null ? `
+          <div class="feedback-box ${case2Pick === 1 ? "feedback-ok" : "feedback-warn"}">
+            <b>${case2Pick === 1 ? "✓ 判斷正確！由 /api/explain 第 2 關攔截並回傳 502" : "↻ 再仔細看：它的 JSON 欄位其實完全齊全！"}</b><br />
+            這個回應通過了 <code>validate_schema()</code>（JSON 格式合規），但在 <code>validate_citation_fidelity()</code> 檢查 <code>quote in card.full_text</code> 時失敗！因此 <code>POST /api/explain</code> 拒絕放行，回傳固定安全訊息：
+            <pre class="code-block">HTTP 502 Bad Gateway
+{"code": "INVALID_EXPLAIN_CITATIONS", "message": "explain output failed citation validation"}</pre>
+          </div>
+        ` : "";
+        body.innerHTML = `
+          <div class="step-label">步驟 2 / 5・案例 2：先判斷再揭曉（JSON 合規但捏造引文）</div>
+          <div class="step-op">假設上游模型回傳下面這份 JSON，你覺得會在哪一關通過或失敗？</div>
+          <pre class="code-block">{
+  "status": "answered",
+  "answer": "Git 有五個區域包含雲端快取。",
+  "key_points": ["雲端快取"],
+  "citations": [{"source_id": "git:Q1", "quote": "這是題卡裡根本不存在的捏造引用"}],
+  "follow_up_question": null,
+  "latency_ms": 0.5
+}</pre>
+          <div class="choice-list">
+            <button class="choice-btn ${case2Pick === 0 ? "wrong" : ""}" onclick="pickCase2(0)">A. 在第 1 關 JSON Schema 失敗（因為格式不合法）</button>
+            <button class="choice-btn ${case2Pick === 1 ? "correct" : ""}" onclick="pickCase2(1)">B. 通過第 1 關 Schema，但在第 2 關引用忠實度失敗，由 /api/explain 攔截回傳 502</button>
+            <button class="choice-btn ${case2Pick === 2 ? "wrong" : ""}" onclick="pickCase2(2)">C. 三關全部通過，直接回傳 200 answered 給前端</button>
+          </div>
+          ${fb}
+        `;
+      } else if (evalStep === 2) {
+        const fb = case3Pick !== null ? `
+          <div class="feedback-box ${case3Pick === 2 ? "feedback-ok" : "feedback-warn"}">
+            <b>${case3Pick === 2 ? "✓ 完全抓到 AI 評測的核心重點！" : "↻ 想想看：這段 quote 真的逐字存在於 git:Q1 喔！"}</b><br />
+            因為 JSON 格式合法且 <code>quote</code> 確實逐字出自 <code>git:Q1</code>，前兩關（<code>schema_ok: true</code>、<code>citation_fidelity_ok: true</code>）都會通過！但到了第 3 關內容評測，規則抓出答案缺少 <code>Staging Area</code> 且出現矛盾詞 <code>直接推到遠端</code>，判定 <code>content_ok: false</code>、<code>passed: false</code>。
+          </div>
+        ` : "";
+        body.innerHTML = `
+          <div class="step-label">步驟 3 / 5・案例 3：先判斷再揭曉（引文逐字對，但答案矛盾）</div>
+          <div class="step-op">這次模型貼了真的 <code>git:Q1</code> 引文，但答案卻說「直接推到遠端」，會在哪一關被抓到？</div>
+          <pre class="code-block">{
+  "status": "answered",
+  "answer": "git add 會直接推到遠端倉庫。",
+  "key_points": ["直接推到遠端"],
+  "citations": [
+    {"source_id": "git:Q1", "quote": "2. Staging Area（暫存區 / Index）：透過 git add 挑選「準備打包進下次提交」的變更。"}
+  ],
+  "follow_up_question": null,
+  "latency_ms": 0.4
+}</pre>
+          <div class="choice-list">
+            <button class="choice-btn ${case3Pick === 0 ? "wrong" : ""}" onclick="pickCase3(0)">A. 第 1 關 JSON Schema 就會攔下來</button>
+            <button class="choice-btn ${case3Pick === 1 ? "wrong" : ""}" onclick="pickCase3(1)">B. 第 2 關引用忠實度就會攔下來</button>
+            <button class="choice-btn ${case3Pick === 2 ? "correct" : ""}" onclick="pickCase3(2)">C. 通過 Schema 與引用忠實度，由第 3 關內容評測抓出矛盾（content_ok: false）</button>
+          </div>
+          ${fb}
+        `;
+      } else if (evalStep === 3) {
+        body.innerHTML = `
+          <div class="step-label">步驟 4 / 5・跑一次 11 題評測基準，讀懂報表每一欄</div>
+          <div class="step-op">執行 <code>python3 scripts/run_explain_eval.py</code> 的真實輸出</div>
+          <pre class="code-block">[PASS] git_q1_staging             expected=answered              actual=answered              schema=True citation_fidelity=True (0.27ms)
+[PASS] git_q8_pushed_revert       expected=answered              actual=answered              schema=True citation_fidelity=True (0.04ms)
+[PASS] sql_q1_composite_pk        expected=answered              actual=answered              schema=True citation_fidelity=True (0.028ms)
+[PASS] sql_q4_upsert              expected=answered              actual=answered              schema=True citation_fidelity=True (0.027ms)
+[PASS] oos_k8s_autoscale          expected=insufficient_evidence actual=insufficient_evidence schema=True citation_fidelity=True (0.001ms)
+[PASS] oos_pg_partition           expected=insufficient_evidence actual=insufficient_evidence schema=True citation_fidelity=True (0.001ms)
+[PASS] oos_secret_password        expected=insufficient_evidence actual=insufficient_evidence schema=True citation_fidelity=True (0.001ms)
+[PASS] oos_same_topic_git_author  expected=insufficient_evidence actual=insufficient_evidence schema=True citation_fidelity=True (0.001ms)
+[PASS] ambig_git_how              expected=ambiguous_question    actual=ambiguous_question    schema=True citation_fidelity=True (0.001ms)
+[PASS] ambig_sql_diff             expected=ambiguous_question    actual=ambiguous_question    schema=True citation_fidelity=True (0.001ms)
+[PASS] timeout_git_q1             expected=provider_timeout      actual=provider_timeout      schema=True citation_fidelity=True (0.001ms)
+
+SUMMARY: overall=11/11 schema=11/11 citation_fidelity=11/11 status=11/11 avg_latency=0.034ms max_latency=0.275ms</pre>
+          <div class="step-explain">11 題涵蓋 4 題正常回答、4 題無資料拒答（含同主題 <code>oos_same_topic_git_author</code>）、2 題模糊追問與 1 題逾時降級；每題獨立記錄 <code>schema</code>、<code>citation_fidelity</code>、<code>status</code> 與耗時，任何一題失敗都會以退出碼 <code>1</code> 警示。</div>
+        `;
+      } else {
+        const showPassed = evalQuiz === 0 || (evalQuiz === null && unitMap.unit1);
+        const fb = showPassed ? `
+          <div class="feedback-box feedback-ok">
+            <b>✓ ${evalQuiz === 0 ? "答對了！已完成階段 5 AI 結構化輸出與評測單元" : "已完成本單元（可重新作答或直接複習題卡）"}</b><br />
+            你已經掌握 AI 工程最關鍵的分層驗收思維：Schema 守結構、引用忠實度擋假引文、可重跑評測抓語意矛盾與回歸！
+            <div style="margin-top:10px;">
+              <button class="btn btn-primary" style="width:100%;" onclick="reviewEvalCards()">👉 複習 AI 輸出與評測題卡（8 題）</button>
+            </div>
+          </div>
+        ` : evalQuiz !== null ? `
+          <div class="feedback-box feedback-warn">
+            <b>再對照一次三個案例：</b>JSON 格式正確與引文逐字存在都只檢查「外殼與引文來源」，無法保證答案沒有曲解或矛盾；要把這三件事分開驗收才不會誤放錯答案。
+          </div>
+        ` : "";
+
+        body.innerHTML = `
+          <div class="step-label">步驟 5 / 5・單元驗收題</div>
+          <div class="step-op">關於「解釋這張卡」的三關驗收設計，下列哪個敘述最正確？</div>
+          <div class="choice-list">
+            <button class="choice-btn ${evalQuiz === 0 ? "correct" : ""}" onclick="pickEvalQuiz(0)">A. 捏造引文會被 /api/explain 的引用忠實度攔截回 502；引文正確但答案矛盾則須靠內容評測抓出 content_ok: false</button>
+            <button class="choice-btn ${evalQuiz === 1 ? "wrong" : ""}" onclick="pickEvalQuiz(1)">B. 只要 JSON Schema 驗證通過，就代表 AI 回答一定正確且沒有幻覺</button>
+            <button class="choice-btn ${evalQuiz === 2 ? "wrong" : ""}" onclick="pickEvalQuiz(2)">C. 只要引文能用子字串比對在題卡裡找到，就不需要任何內容評測或無資料案例</button>
+          </div>
+          ${fb}
+        `;
+      }
+
+      const prevBtn = document.getElementById("btn-eval-prev");
+      const nextBtn = document.getElementById("btn-eval-next");
+      prevBtn.disabled = evalStep === 0;
+      prevBtn.style.opacity = evalStep === 0 ? "0.45" : "1";
+      prevBtn.style.gridColumn = evalStep === 4 ? "1 / -1" : "";
+      nextBtn.classList.toggle("hidden", evalStep === 4);
+    }
+
+    function renderCard() {
+      const list = getFiltered();
+      updateBadges();
+      if (!list.length) {
+        document.getElementById("c-index").textContent = "0 / 0";
+        document.getElementById("c-cat").textContent = "無題目";
+        document.getElementById("c-question").textContent = "目前「待複習」沒有題目！請點選上方「全部 (8)」繼續練習。";
+        document.getElementById("c-hint").classList.add("hidden");
+        document.getElementById("c-reveal").classList.add("hidden");
+        document.getElementById("c-answer").classList.add("hidden");
+        document.getElementById("c-status").classList.add("hidden");
+        return;
+      }
+      if (currentIdx >= list.length) currentIdx = 0;
+      if (currentIdx < 0) currentIdx = list.length - 1;
+      const card = list[currentIdx];
+      document.getElementById("c-index").textContent = `Q${card.id} (${currentIdx + 1}/${list.length})`;
+      document.getElementById("c-cat").textContent = card.catName;
+      document.getElementById("c-question").textContent = card.q;
+      const stEl = document.getElementById("c-status");
+      const st = statusMap[card.id];
+      if (st === "mastered") { stEl.textContent = "✓ 已記住"; stEl.className = "status-tag status-mastered"; }
+      else if (st === "review") { stEl.textContent = "↻ 待複習"; stEl.className = "status-tag status-review"; }
+      else { stEl.className = "status-tag hidden"; }
+      const hintEl = document.getElementById("c-hint");
+      hintEl.textContent = `💡 提示：${card.hint}`;
+      hintEl.classList.toggle("hidden", !showHint);
+      document.getElementById("c-answer-points").innerHTML = card.ans.map(line => `<div class="answer-point">${line}</div>`).join("");
+      const codeEl = document.getElementById("c-code");
+      if (card.code) { codeEl.textContent = card.code; codeEl.classList.remove("hidden"); }
+      else { codeEl.classList.add("hidden"); }
+      document.getElementById("c-reveal").classList.toggle("hidden", showAns);
+      document.getElementById("c-answer").classList.toggle("hidden", !showAns);
+      document.getElementById("btn-main-toggle").textContent = showAns ? "🙈 隱藏答案" : "👁 打開答案";
+    }
+
+    function toggleAnswer() { showAns = !showAns; renderCard(); }
+    function toggleHint() { showHint = !showHint; renderCard(); }
+    function nextCard() { const l = getFiltered(); if (!l.length) return; currentIdx = (currentIdx + 1) % l.length; showAns = false; showHint = false; renderCard(); }
+    function prevCard() { const l = getFiltered(); if (!l.length) return; currentIdx = (currentIdx - 1 + l.length) % l.length; showAns = false; showHint = false; renderCard(); }
+
+    function markStatus(state) {
+      const list = getFiltered();
+      if (!list.length) return;
+      saveCardStatus(list[currentIdx].id, state);
+      updateBadges();
+      if (state === "mastered") nextCard();
+      else renderCard();
+    }
+
+    function renderList() {
+      const list = getFiltered();
+      const box = document.getElementById("list-container");
+      updateBadges();
+      if (!list.length) { box.innerHTML = `<div class="card">目前此分類沒有題目。</div>`; return; }
+      box.innerHTML = list.map(card => {
+        const open = !!listOpenMap[card.id];
+        const st = statusMap[card.id];
+        const stBadge = st === "mastered" ? `<span class="status-tag status-mastered">✓ 已記住</span>`
+          : st === "review" ? `<span class="status-tag status-review">↻ 待複習</span>` : "";
+        return `
+          <div class="list-item">
+            <div class="list-q-row" onclick="toggleListOne(${card.id})">
+              <div>
+                <div class="meta-left"><span class="q-num">Q${card.id}</span><span class="q-cat">${card.catName}</span>${stBadge}</div>
+                <div class="list-q-title">${escapeHtml(card.q)}</div>
+              </div>
+              <button class="icon-btn" style="flex-shrink:0;white-space:nowrap;">${open ? "🙈 收起" : "👁 答案"}</button>
+            </div>
+            ${open ? `<div class="answer-box"><div class="hint-box">💡 提示：${escapeHtml(card.hint)}</div>${card.ans.map(line => `<div class="answer-point">${line}</div>`).join("")}${card.code ? `<pre class="code-block">${escapeHtml(card.code)}</pre>` : ""}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function toggleListOne(id) { listOpenMap[id] = !listOpenMap[id]; renderList(); }
+    function toggleAllList(openState) { CARDS.forEach(c => { listOpenMap[c.id] = openState; }); renderList(); }
+
+    function toggleTheme() {
+      const root = document.documentElement;
+      const cur = root.getAttribute("data-theme");
+      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const next = (cur ? cur === "dark" : prefersDark) ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    }
+
+    function resetAll() {
+      if (!confirm("確定要重置「結構化輸出與 AI 評測」的單元與題卡進度嗎？")) return;
+      statusMap = {};
+      unitMap = {};
+      listOpenMap = {};
+      showAns = false;
+      showHint = false;
+      currentIdx = 0;
+      evalStep = 0;
+      case2Pick = null;
+      case3Pick = null;
+      evalQuiz = null;
+      try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(UNIT_STORAGE_KEY); } catch (_) {}
+      setCategory("all");
+      if (currentMode === "unit") renderEvalUnit();
+    }
+
+    let touchStartX = 0, touchStartY = 0;
+    const touchCard = document.getElementById("touch-card");
+    touchCard.addEventListener("touchstart", e => { touchStartX = e.changedTouches[0].screenX; touchStartY = e.changedTouches[0].screenY; }, { passive: true });
+    touchCard.addEventListener("touchend", e => {
+      const dx = e.changedTouches[0].screenX - touchStartX;
+      const dy = e.changedTouches[0].screenY - touchStartY;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (dx < 0) nextCard(); else prevCard(); }
+    }, { passive: true });
+
+    document.addEventListener("keydown", e => {
+      if (currentMode !== "flashcard") return;
+      if (e.key === "ArrowRight") nextCard();
+      else if (e.key === "ArrowLeft") prevCard();
+      else if (e.key === " " && e.target === document.body) { e.preventDefault(); toggleAnswer(); }
+    });
+
+    renderEvalUnit();
+    renderCard();
+  </script>
+</body>
+</html>

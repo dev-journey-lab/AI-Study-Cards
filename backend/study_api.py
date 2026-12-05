@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = ROOT / "data" / "study_progress.db"
-ALLOWED_TOPICS = {"git", "ux", "api", "react", "sql", "security", "docker", "cicd", "ms", "mcp"}
+ALLOWED_TOPICS = {"git", "ux", "api", "react", "sql", "security", "docker", "cicd", "ms", "mcp", "aieval"}
 ALLOWED_STATUSES = {"mastered", "review"}
 MAX_BODY_BYTES = 4096
 
