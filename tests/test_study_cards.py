@@ -40,7 +40,7 @@ class TestGuardrails(unittest.TestCase):
 class TestStudyCardsSite(unittest.TestCase):
     def test_all_html_pages_and_internal_links(self):
         html_files = sorted(glob.glob(str(ROOT / "*.html")))
-        self.assertEqual(len(html_files), 11, f"Unexpected HTML page count: {html_files}")
+        self.assertEqual(len(html_files), 12, f"Unexpected HTML page count: {html_files}")
         for path_str in html_files:
             content = Path(path_str).read_text(encoding="utf-8")
             self.assertIn("<!DOCTYPE html>", content, path_str)
@@ -49,7 +49,7 @@ class TestStudyCardsSite(unittest.TestCase):
             refs = set(re.findall(r'href="([^"]+\.html)"', content))
             refs.update(re.findall(r'href:\s*"([^"]+\.html)"', content))
             if Path(path_str).name == "index.html":
-                self.assertEqual(len(refs), 10, f"Expected 10 deck links in index.html, got {refs}")
+                self.assertEqual(len(refs), 11, f"Expected 11 deck links in index.html, got {refs}")
             for href in sorted(refs):
                 self.assertTrue((ROOT / href).exists(), f"Broken href {href} in {Path(path_str).name}")
 
