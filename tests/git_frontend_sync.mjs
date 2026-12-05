@@ -18,11 +18,19 @@ const SCRIPT_SOURCE = extractInlineScript(HTML_TEXT);
 
 function makeElement(id) {
   const classes = new Set();
-  if (id === "sync-status-banner" || id === "btn-sync-retry") classes.add("hidden");
+  if (
+    id === "sync-status-banner" ||
+    id === "btn-sync-retry" ||
+    id === "explain-panel" ||
+    id === "explain-result"
+  ) {
+    classes.add("hidden");
+  }
   return {
     id,
     textContent: "",
     innerHTML: "",
+    value: "",
     className: "",
     disabled: false,
     style: {},
@@ -120,6 +128,7 @@ globalThis.__test = {
   switchMode,
   nextCard,
   setCategory,
+  askExplainCard,
 };`,
     ctx,
     { filename: "git_mobile_study.html" }
@@ -639,6 +648,165 @@ async function testDelayedReviewJsonDoesNotOverwriteNewWriteAfterLeavingTab() {
   assert.equal(JSON.parse(h.localStorage.getItem("agy_git_flashcards_v1"))["1"], "mastered");
 }
 
+async function testExplainPanelHiddenInStaticModeAndShownInApiMode() {
+  // Static mode (404) -> explain-panel stays hidden
+  const hStatic = createHarness({
+    fetchImpl: async () => jsonResponse(404, { error: "not found" }),
+  });
+  await hStatic.api.getInitialSyncPromise();
+  hStatic.api.switchMode("flashcard");
+  assert.equal(hStatic.getEl("explain-panel").classList.contains("hidden"), true);
+  assert.equal(await hStatic.api.askExplainCard(), false);
+
+  // API mode (200) -> explain-panel is visible with Git Q1 pill
+  const hApi = createHarness({
+    fetchImpl: async () => jsonResponse(200, { topic: "git", items: {} }),
+  });
+  await hApi.api.getInitialSyncPromise();
+  hApi.api.switchMode("flashcard");
+  assert.equal(hApi.getEl("explain-panel").classList.contains("hidden"), false);
+  assert.equal(hApi.getEl("explain-card-pill").textContent, "Git Q1");
+}
+
+async function testExplainCardRendersAnswerCitationsAmbiguousAndTimeout() {
+  let nextExplain = jsonResponse(200, {
+    status: "answered",
+    answer: "根據題卡 git:Q1：git add 會把修改放入暫存區。",
+    key_points: ["Staging Area"],
+    citations: [{ source_id: "git:Q1", quote: "2. Staging Area（暫存區 / Index）" }],
+    follow_up_question: null,
+    latency_ms: 0.42,
+  });
+
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: {} });
+      }
+      if (method === "POST" && url === "/api/explain") {
+        return nextExplain;
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+
+  // 1. Answered with citation
+  h.getEl("explain-input").value = "git add 放到哪個區域？";
+  assert.equal(await h.api.askExplainCard(), true);
+  assert.equal(h.getEl("explain-result").classList.contains("hidden"), false);
+  assert.match(h.getEl("explain-result").innerHTML, /有依據回答/);
+  assert.match(h.getEl("explain-result").innerHTML, /\[git:Q1\]/);
+
+  // 2. Ambiguous question with follow_up_question
+  nextExplain = jsonResponse(200, {
+    status: "ambiguous_question",
+    answer: "請補充想問哪個觀念。",
+    key_points: ["Git 四區"],
+    citations: [],
+    follow_up_question: "你是想問 git add 還是 git commit？",
+    latency_ms: 0.1,
+  });
+  h.getEl("explain-input").value = "這個怎麼用？";
+  assert.equal(await h.api.askExplainCard(), true);
+  assert.match(h.getEl("explain-result").innerHTML, /需要補充問題/);
+  assert.match(h.getEl("explain-result").innerHTML, /建議追問/);
+
+  // 3. 504 provider_timeout renders structured timeout degradation
+  nextExplain = jsonResponse(504, {
+    status: "provider_timeout",
+    answer: "說明服務暫時逾時，請稍後重試。",
+    key_points: ["降級"],
+    citations: [],
+    follow_up_question: null,
+    latency_ms: 1.5,
+  });
+  h.getEl("explain-input").value = "git add 是什麼？";
+  assert.equal(await h.api.askExplainCard(), true);
+  assert.match(h.getEl("explain-result").innerHTML, /說明服務逾時/);
+
+  // 4. 502 error renders safe error message
+  nextExplain = jsonResponse(502, { code: "INVALID_EXPLAIN_CITATIONS", message: "failed" });
+  h.getEl("explain-input").value = "git add 是什麼？";
+  assert.equal(await h.api.askExplainCard(), false);
+  assert.match(h.getEl("explain-result").innerHTML, /HTTP 502/);
+}
+
+async function testExplainStaleResponseIgnoredAfterCardSwitch() {
+  const explainGate = deferred();
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: {} });
+      }
+      if (method === "POST" && url === "/api/explain") {
+        await explainGate.promise;
+        return jsonResponse(200, {
+          status: "answered",
+          answer: "Q1 的舊回答不該出現在 Q2",
+          key_points: ["Q1"],
+          citations: [{ source_id: "git:Q1", quote: "Q1 引文" }],
+          follow_up_question: null,
+          latency_ms: 0.3,
+        });
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+  h.getEl("explain-input").value = "git add 放到哪裡？";
+
+  const stalePromise = h.api.askExplainCard();
+  await Promise.resolve();
+  // User navigates to Q2 while Q1 explain is still in flight
+  h.api.nextCard();
+  assert.equal(h.getEl("explain-card-pill").textContent, "Git Q2");
+  assert.equal(h.getEl("explain-result").classList.contains("hidden"), true);
+
+  explainGate.resolve();
+  assert.equal(await stalePromise, false);
+  assert.equal(h.getEl("explain-result").classList.contains("hidden"), true);
+  assert.equal(h.getEl("explain-result").innerHTML, "");
+}
+
+async function testExplainEscapesHtmlInAnswerAndCitations() {
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      if (method === "GET" && url === "/api/progress?topic=git") {
+        return jsonResponse(200, { topic: "git", items: {} });
+      }
+      if (method === "POST" && url === "/api/explain") {
+        return jsonResponse(200, {
+          status: "answered",
+          answer: "<img src=x onerror=alert(1)> 安全文字",
+          key_points: ["ok"],
+          citations: [{ source_id: "git:Q1", quote: "<script>evil()</script>" }],
+          follow_up_question: "<b>追問</b>",
+          latency_ms: 0.2,
+        });
+      }
+      throw new Error(`Unexpected request ${method} ${url}`);
+    },
+  });
+
+  await h.api.getInitialSyncPromise();
+  h.api.switchMode("flashcard");
+  h.getEl("explain-input").value = "測試跳脫";
+  assert.equal(await h.api.askExplainCard(), true);
+  const html = h.getEl("explain-result").innerHTML;
+  assert.doesNotMatch(html, /<img /);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.match(html, /&lt;script&gt;evil\(\)&lt;\/script&gt;/);
+}
+
 await testInitialSyncBlocksEarlyClick();
 await testPutAndDeleteErrorsNotSilentlyCommitted();
 await testPutFollowedImmediatelyByDeleteIsSerialized();
@@ -652,4 +820,8 @@ await testStaticModeReviewUsesLocalStorageAndShowsEmptyMsg();
 await testReviewFetchSuccessPreservesWriteErrorBanner();
 await testReviewTabReconcilesBadgesAndCardStatusFromOtherTab();
 await testDelayedReviewJsonDoesNotOverwriteNewWriteAfterLeavingTab();
-console.log("git_frontend_sync: 13/13 scenarios passed");
+await testExplainPanelHiddenInStaticModeAndShownInApiMode();
+await testExplainCardRendersAnswerCitationsAmbiguousAndTimeout();
+await testExplainStaleResponseIgnoredAfterCardSwitch();
+await testExplainEscapesHtmlInAnswerAndCitations();
+console.log("git_frontend_sync: 17/17 scenarios passed");

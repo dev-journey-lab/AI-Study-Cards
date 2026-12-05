@@ -418,6 +418,49 @@
       cursor: pointer;
     }
 
+    .explain-form {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .explain-input {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid var(--border);
+      background: var(--card-alt);
+      color: var(--text);
+      font-size: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+    }
+
+    .explain-result {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--card-alt);
+      border: 1px solid var(--border);
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    .explain-cite {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-left: 3px solid var(--primary);
+      background: var(--card);
+      border-radius: 0 8px 8px 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .explain-meta {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
     .btn-primary {
       background: var(--primary);
       color: var(--primary-fg);
@@ -774,6 +817,23 @@
         <button id="btn-mark-mastered" class="btn btn-success" onclick="markStatus('mastered')">✓ 已記住（下一題）</button>
       </div>
 
+      <div id="explain-panel" class="card hidden" style="margin-top:14px;">
+        <div class="card-meta" style="margin-bottom:8px;">
+          <div class="meta-left">
+            <span class="q-num">🤖 解釋這張卡</span>
+            <span id="explain-card-pill" class="q-cat">Git Q1</span>
+          </div>
+          <span class="q-cat">本機 AI 後端</span>
+        </div>
+        <div class="explain-form">
+          <input id="explain-input" class="explain-input" type="text" maxlength="500"
+            placeholder="針對這張卡提問，例如：git add 放到哪個區域？"
+            onkeydown="if (event.key === 'Enter') { event.preventDefault(); askExplainCard(); }" />
+          <button id="btn-explain-ask" class="btn btn-primary" style="padding:10px 14px;white-space:nowrap;" onclick="askExplainCard()">提問</button>
+        </div>
+        <div id="explain-result" class="explain-result hidden" role="status" aria-live="polite"></div>
+      </div>
+
       <div class="swipe-tip">💡 支援手機左右滑動換題・進度自動儲存於瀏覽器</div>
     </div>
 
@@ -1008,9 +1068,11 @@
     let reviewLoadError = false;
     let reviewFetchSeq = 0;
     let syncBannerOwner = "";
+    let explainReqSeq = 0;
+    let explainActiveCardId = null;
 
     function setSyncControlsDisabled(disabled) {
-      ["btn-mark-review", "btn-mark-mastered", "btn-reset"].forEach(id => {
+      ["btn-mark-review", "btn-mark-mastered", "btn-reset", "btn-explain-ask"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.disabled = disabled;
       });
@@ -1849,6 +1911,8 @@ Your branch is up to date with 'origin/main'.</pre>
       updateBadges();
 
       if (list.length === 0) {
+        if (explainActiveCardId !== null) resetExplainState(null);
+        updateExplainPanelVisibility(null);
         document.getElementById("c-index").textContent = "0 / 0";
         document.getElementById("c-cat").textContent = currentCat === "review" ? "待複習" : "無題目";
         let emptyMsg = "目前此分類沒有題目。";
@@ -1869,6 +1933,10 @@ Your branch is up to date with 'origin/main'.</pre>
       if (currentIdx < 0) currentIdx = list.length - 1;
 
       const card = list[currentIdx];
+      if (card.id !== explainActiveCardId) {
+        resetExplainState(card.id);
+      }
+      updateExplainPanelVisibility(card);
       document.getElementById("c-index").textContent = `Q${card.id} (${currentIdx + 1}/${list.length})`;
       document.getElementById("c-cat").textContent = card.catName;
       document.getElementById("c-question").textContent = card.q;
@@ -1904,6 +1972,116 @@ Your branch is up to date with 'origin/main'.</pre>
       document.getElementById("c-reveal").classList.toggle("hidden", showAns);
       document.getElementById("c-answer").classList.toggle("hidden", !showAns);
       document.getElementById("btn-main-toggle").textContent = showAns ? "🙈 隱藏答案" : "👁 打開答案";
+    }
+
+    function updateExplainPanelVisibility(card) {
+      const panel = document.getElementById("explain-panel");
+      if (!panel) return;
+      const show = Boolean(apiSyncEnabled && card);
+      panel.classList.toggle("hidden", !show);
+      const pill = document.getElementById("explain-card-pill");
+      if (pill && card) pill.textContent = `Git Q${card.id}`;
+    }
+
+    function resetExplainState(nextCardId = null) {
+      explainReqSeq++;
+      explainActiveCardId = nextCardId;
+      const box = document.getElementById("explain-result");
+      if (box) {
+        box.innerHTML = "";
+        box.classList.add("hidden");
+      }
+      const input = document.getElementById("explain-input");
+      if (input) input.value = "";
+      const btn = document.getElementById("btn-explain-ask");
+      if (btn) btn.disabled = !apiSyncReady;
+    }
+
+    function renderExplainResult(data) {
+      const box = document.getElementById("explain-result");
+      if (!box) return;
+      const statusMeta = {
+        answered: { label: "✓ 有依據回答", cls: "status-mastered" },
+        insufficient_evidence: { label: "ℹ️ 題卡無此資料", cls: "status-review" },
+        ambiguous_question: { label: "❓ 需要補充問題", cls: "status-review" },
+        provider_timeout: { label: "⏳ 說明服務逾時", cls: "status-review" }
+      };
+      const meta = statusMeta[data.status] || { label: "⚠️ 說明狀態異常", cls: "status-review" };
+      const cites = Array.isArray(data.citations) ? data.citations : [];
+      const citesHtml = cites.map(c => {
+        const sid = escapeHtml(c && c.source_id ? c.source_id : "");
+        const quote = escapeHtml(c && c.quote ? c.quote : "");
+        return `<div class="explain-cite"><b>[${sid}]</b> ${quote}</div>`;
+      }).join("");
+      const followUpHtml = (typeof data.follow_up_question === "string" && data.follow_up_question.trim())
+        ? `<div class="explain-meta" style="color:var(--text);">💡 建議追問：${escapeHtml(data.follow_up_question)}</div>`
+        : "";
+      const latencyHtml = (typeof data.latency_ms === "number" && Number.isFinite(data.latency_ms))
+        ? `<div class="explain-meta">耗時 ${escapeHtml(data.latency_ms)} ms</div>`
+        : "";
+      box.innerHTML = `
+        <div style="margin-bottom:6px;"><span class="status-tag ${meta.cls}">${meta.label}</span></div>
+        <div>${escapeHtml(data.answer)}</div>
+        ${citesHtml}
+        ${followUpHtml}
+        ${latencyHtml}
+      `;
+      box.classList.remove("hidden");
+    }
+
+    async function askExplainCard() {
+      if (!apiSyncReady || !apiSyncEnabled) return false;
+      const list = getFiltered();
+      if (list.length === 0) return false;
+      const card = list[currentIdx];
+      const input = document.getElementById("explain-input");
+      const box = document.getElementById("explain-result");
+      const btn = document.getElementById("btn-explain-ask");
+      const question = input && typeof input.value === "string" ? input.value.trim() : "";
+      if (!question) {
+        if (box) {
+          box.innerHTML = `<div>請先輸入想針對 <b>Git Q${card.id}</b> 提問的內容。</div>`;
+          box.classList.remove("hidden");
+        }
+        return false;
+      }
+
+      const seq = ++explainReqSeq;
+      if (btn) btn.disabled = true;
+      if (box) {
+        box.innerHTML = `<div>⏳ 正在查閱題卡並產生結構化說明…</div>`;
+        box.classList.remove("hidden");
+      }
+
+      try {
+        const res = await fetch("/api/explain", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ topic: "git", card_id: card.id, question })
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) { data = null; }
+        if (seq !== explainReqSeq) return false;
+
+        if ((res.ok || res.status === 504) && data && typeof data.status === "string" && typeof data.answer === "string") {
+          renderExplainResult(data);
+          return true;
+        }
+        if (box) {
+          box.innerHTML = `<div><span class="status-tag status-review">⚠️ 說明服務暫時無法使用</span><div style="margin-top:6px;">請求未成功（HTTP ${escapeHtml(res.status)}），請稍後重試或直接查看卡片標準解析。</div></div>`;
+          box.classList.remove("hidden");
+        }
+        return false;
+      } catch (_) {
+        if (seq !== explainReqSeq) return false;
+        if (box) {
+          box.innerHTML = `<div><span class="status-tag status-review">⚠️ 無法連線到說明服務</span><div style="margin-top:6px;">請確認本機後端仍在執行，或直接展開卡片標準解析。</div></div>`;
+          box.classList.remove("hidden");
+        }
+        return false;
+      } finally {
+        if (seq === explainReqSeq && btn) btn.disabled = !apiSyncReady;
+      }
     }
 
     function toggleAnswer() {
@@ -2073,6 +2251,7 @@ Your branch is up to date with 'origin/main'.</pre>
       reviewLoading = false;
       reviewLoadError = false;
       reviewFetchSeq++;
+      resetExplainState(null);
       showAns = false;
       showHint = false;
       currentIdx = 0;
@@ -2107,6 +2286,7 @@ Your branch is up to date with 'origin/main'.</pre>
 
     document.addEventListener("keydown", e => {
       if (currentMode !== "flashcard") return;
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
       if (e.key === "ArrowRight") nextCard();
       else if (e.key === "ArrowLeft") prevCard();
       else if (e.key === " " && e.target === document.body) {
