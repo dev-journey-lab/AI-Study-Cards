@@ -223,7 +223,7 @@ class TestSqliteProgressSlice(unittest.TestCase):
 
         with sqlite3.connect(self.db_path) as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 1)
+            self.assertEqual(version, 2)
             rows = conn.execute(
                 "SELECT card_id, status, updated_at, review_count FROM card_progress ORDER BY card_id ASC"
             ).fetchall()
