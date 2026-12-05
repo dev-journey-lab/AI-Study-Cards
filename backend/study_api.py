@@ -222,8 +222,15 @@ def explain_review_query(db_path: Path, user_id: str = "default", topic: str = "
     return [str(row[3]) for row in rows]
 
 
-def make_handler(db_path: Path, static_root: Path = ROOT):
+def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None):
     allowed_html = {p.name for p in static_root.glob("*.html")}
+    import sys as _sys
+    backend_dir = str(Path(__file__).resolve().parent)
+    if backend_dir not in _sys.path:
+        _sys.path.insert(0, backend_dir)
+    import explain_service as _explain_service
+
+    active_explain_provider = explain_provider or _explain_service.local_grounded_provider
 
     class StudyApiHandler(BaseHTTPRequestHandler):
         def _send_json(self, code: int, payload: dict) -> None:
@@ -349,6 +356,80 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
                 },
             )
 
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/explain":
+                self._send_json(404, {"code": "NOT_FOUND", "message": "route not found"})
+                return
+
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None or not raw_len.isdigit():
+                self._send_json(400, {"code": "INVALID_LENGTH", "message": "valid Content-Length required"})
+                return
+            length = int(raw_len)
+            if length <= 0 or length > MAX_BODY_BYTES:
+                self._send_json(413 if length > MAX_BODY_BYTES else 400, {"code": "INVALID_BODY_SIZE"})
+                return
+
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(400, {"code": "INVALID_JSON"})
+                return
+
+            if not isinstance(payload, dict):
+                self._send_json(400, {"code": "INVALID_PAYLOAD"})
+                return
+
+            topic = payload.get("topic")
+            card_id = payload.get("card_id")
+            question = payload.get("question")
+
+            if not isinstance(topic, str) or topic not in ALLOWED_TOPICS:
+                self._send_json(400, {"code": "INVALID_TOPIC"})
+                return
+            if isinstance(card_id, bool) or not isinstance(card_id, int) or card_id < 1 or card_id > 100:
+                self._send_json(400, {"code": "INVALID_CARD_ID"})
+                return
+            if not isinstance(question, str) or not question.strip() or len(question) > 500:
+                self._send_json(400, {"code": "INVALID_QUESTION"})
+                return
+
+            result, card = _explain_service.explain_card(
+                topic=topic,
+                card_id=card_id,
+                question=question,
+                provider=active_explain_provider,
+            )
+            if result is None or card is None:
+                self._send_json(404, {"code": "CARD_NOT_FOUND", "message": "card not found"})
+                return
+
+            schema_ok, _ = _explain_service.validate_schema(result)
+            if not schema_ok:
+                self._send_json(
+                    502,
+                    {
+                        "code": "INVALID_EXPLAIN_OUTPUT",
+                        "message": "explain output failed schema validation",
+                    },
+                )
+                return
+
+            citation_ok, _ = _explain_service.validate_citation_fidelity(result, card)
+            if not citation_ok:
+                self._send_json(
+                    502,
+                    {
+                        "code": "INVALID_EXPLAIN_CITATIONS",
+                        "message": "explain output failed citation validation",
+                    },
+                )
+                return
+
+            http_code = 504 if result.get("status") == "provider_timeout" else 200
+            self._send_json(http_code, result)
+
         def do_DELETE(self) -> None:
             parsed = urlparse(self.path)
             if parsed.path != "/api/progress":
@@ -365,9 +446,14 @@ def make_handler(db_path: Path, static_root: Path = ROOT):
     return StudyApiHandler
 
 
-def create_server(db_path: Path = DEFAULT_DB_PATH, host: str = "127.0.0.1", port: int = 8787) -> ThreadingHTTPServer:
+def create_server(
+    db_path: Path = DEFAULT_DB_PATH,
+    host: str = "127.0.0.1",
+    port: int = 8787,
+    explain_provider=None,
+) -> ThreadingHTTPServer:
     init_db(db_path)
-    return ThreadingHTTPServer((host, port), make_handler(db_path))
+    return ThreadingHTTPServer((host, port), make_handler(db_path, explain_provider=explain_provider))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
