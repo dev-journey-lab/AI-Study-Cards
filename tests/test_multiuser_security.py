@@ -51,6 +51,7 @@ class TestMultiUserSecurity(unittest.TestCase):
         self,
         explain_rate_limit: tuple[int, float] = (20, 60.0),
         login_rate_limit: tuple[int, float] = (10, 60.0),
+        register_rate_limit: tuple[int, float] = (10, 60.0),
     ):
         srv = study_api.create_server(
             db_path=self.db_path,
@@ -60,6 +61,7 @@ class TestMultiUserSecurity(unittest.TestCase):
             auth_secret=self.secret,
             explain_rate_limit=explain_rate_limit,
             login_rate_limit=login_rate_limit,
+            register_rate_limit=register_rate_limit,
         )
         port = srv.server_address[1]
         t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -176,12 +178,13 @@ class TestMultiUserSecurity(unittest.TestCase):
             self.assertEqual(a_get["items"], {"1": "mastered"})
             self.assertEqual(b_get["items"], {"1": "review"})
 
-            # 6. Anti-IDOR: Alice attempting to read/write/delete Bob's progress -> 403 FORBIDDEN
+            # 6. Anti-IDOR: Alice attempting to read/write/delete/explain with user_id=bob -> 403 FORBIDDEN
             for method, path, body in (
                 ("GET", "/api/progress?topic=git&user_id=bob", None),
                 ("GET", "/api/progress/review?topic=git&user_id=bob", None),
                 ("PUT", "/api/progress", {"user_id": "bob", "topic": "git", "card_id": 1, "status": "mastered"}),
                 ("DELETE", "/api/progress?topic=git&user_id=bob", None),
+                ("POST", "/api/explain", {"user_id": "bob", "topic": "git", "card_id": 1, "question": "git add?"}),
             ):
                 code, _, resp = http_req(f"{base}{path}", method=method, payload=body, token=alice_token)
                 self.assertEqual(code, 403, f"Expected 403 IDOR block for {method} {path}, got {code}")
@@ -201,6 +204,7 @@ class TestMultiUserSecurity(unittest.TestCase):
         srv, t, base = self._start_auth_server(
             explain_rate_limit=(2, 60.0),
             login_rate_limit=(2, 60.0),
+            register_rate_limit=(2, 60.0),
         )
         try:
             for user, pw in (("alice", "alice-password-123"), ("bob", "bob-password-456")):
@@ -210,6 +214,16 @@ class TestMultiUserSecurity(unittest.TestCase):
                     payload={"username": user, "password": pw},
                 )
                 self.assertEqual(code, 201)
+
+            # 3rd registration hits 429 before PBKDF2/DB write
+            code_reg3, headers_reg3, body_reg3 = http_req(
+                f"{base}/api/auth/register",
+                method="POST",
+                payload={"username": "charlie", "password": "charlie-password-789"},
+            )
+            self.assertEqual(code_reg3, 429)
+            self.assertEqual(body_reg3["code"], "RATE_LIMITED")
+            self.assertTrue(int(headers_reg3.get("Retry-After", "0")) >= 1)
 
             # First 2 logins succeed, 3rd hits 429 with Retry-After
             _, _, l1 = http_req(f"{base}/api/auth/login", method="POST", payload={"username": "alice", "password": "alice-password-123"})
@@ -299,6 +313,74 @@ class TestMultiUserSecurity(unittest.TestCase):
             self.db_path, "bob", "git", 1, "review", event_id="evt-legacy"
         )
         self.assertEqual((count, rc, st, replayed), (1, 1, "review", False))
+
+    def test_single_user_default_progress_isolated_when_switching_to_multiuser(self):
+        # 1. Local single-user mode saves progress under internal 'default' and has no explain throttling
+        srv1 = study_api.create_server(
+            db_path=self.db_path,
+            host="127.0.0.1",
+            port=0,
+            auth_required=False,
+            explain_rate_limit=(1, 60.0),
+        )
+        port1 = srv1.server_address[1]
+        t1 = threading.Thread(target=srv1.serve_forever, daemon=True)
+        t1.start()
+        base1 = f"http://127.0.0.1:{port1}"
+        try:
+            code, _, _ = http_req(
+                f"{base1}/api/progress",
+                method="PUT",
+                payload={"topic": "git", "card_id": 1, "status": "mastered"},
+            )
+            self.assertEqual(code, 200)
+            for _ in range(3):
+                code, _, _ = http_req(
+                    f"{base1}/api/explain",
+                    method="POST",
+                    payload={"topic": "git", "card_id": 1, "question": "git add 放到哪個區域？"},
+                )
+                self.assertEqual(code, 200, "Local single-user mode should not throttle /api/explain")
+        finally:
+            self._stop(srv1, t1)
+
+        # 2. Switch the SAME SQLite DB to multi-user auth mode -> 'default' cannot be registered or accessed
+        srv2, t2, base2 = self._start_auth_server()
+        try:
+            for reserved in ("default", "DEFAULT", "admin"):
+                code, _, body = http_req(
+                    f"{base2}/api/auth/register",
+                    method="POST",
+                    payload={"username": reserved, "password": "valid-password-123"},
+                )
+                self.assertEqual(code, 400, f"Reserved username {reserved!r} must be rejected")
+                self.assertEqual(body["code"], "INVALID_USERNAME")
+
+            code, _, _ = http_req(
+                f"{base2}/api/auth/register",
+                method="POST",
+                payload={"username": "alice", "password": "alice-password-123"},
+            )
+            self.assertEqual(code, 201)
+            _, _, login = http_req(
+                f"{base2}/api/auth/login",
+                method="POST",
+                payload={"username": "alice", "password": "alice-password-123"},
+            )
+            alice_token = login["token"]
+
+            code, _, alice_items = http_req(f"{base2}/api/progress?topic=git", token=alice_token)
+            self.assertEqual(code, 200)
+            self.assertEqual(alice_items["items"], {})
+
+            code, _, idor = http_req(f"{base2}/api/progress?topic=git&user_id=default", token=alice_token)
+            self.assertEqual(code, 403)
+            self.assertEqual(idor["code"], "FORBIDDEN")
+
+            # Local 'default' row remains intact in SQLite
+            self.assertEqual(study_api.read_progress(self.db_path, "default", "git"), {"1": "mastered"})
+        finally:
+            self._stop(srv2, t2)
 
 
 if __name__ == "__main__":

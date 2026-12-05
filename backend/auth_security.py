@@ -19,11 +19,16 @@ import threading
 import time
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_-]{3,32}$")
+RESERVED_USERNAMES = {"default", "admin", "root", "system"}
 PBKDF2_ITERATIONS = 200_000
 
 
 def validate_username(username: object) -> bool:
-    return isinstance(username, str) and bool(USERNAME_RE.match(username))
+    return (
+        isinstance(username, str)
+        and bool(USERNAME_RE.match(username))
+        and username.lower() not in RESERVED_USERNAMES
+    )
 
 
 def validate_password(password: object) -> bool:

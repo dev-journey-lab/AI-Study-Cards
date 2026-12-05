@@ -291,6 +291,7 @@ def make_handler(
     auth_secret: str | None = None,
     explain_rate_limit: tuple[int, float] = (20, 60.0),
     login_rate_limit: tuple[int, float] = (10, 60.0),
+    register_rate_limit: tuple[int, float] = (5, 60.0),
 ):
     allowed_html = {p.name for p in static_root.glob("*.html")}
     import os as _os
@@ -307,6 +308,7 @@ def make_handler(
     active_auth_secret = auth_secret or _os.environ.get("STUDY_AUTH_SECRET") or _secrets.token_urlsafe(32)
     explain_limiter = _auth_security.SlidingWindowRateLimiter(*explain_rate_limit)
     login_limiter = _auth_security.SlidingWindowRateLimiter(*login_rate_limit)
+    register_limiter = _auth_security.SlidingWindowRateLimiter(*register_rate_limit)
     dummy_hash = _auth_security.hash_password("dummy-timing-guard-password")
 
     class StudyApiHandler(BaseHTTPRequestHandler):
@@ -483,16 +485,30 @@ def make_handler(
             parsed = urlparse(self.path)
 
             if parsed.path == "/api/auth/register":
+                allowed, retry_after = register_limiter.allow(f"register:{self.address_string()}")
+                if not allowed:
+                    self._send_json(
+                        429,
+                        {"code": "RATE_LIMITED", "message": "too many registration attempts, please retry later"},
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
+                    return
                 payload = self._read_json_body()
                 if payload is None:
                     return
                 username = payload.get("username")
                 password = payload.get("password")
                 if not _auth_security.validate_username(username):
-                    self._send_json(400, {"code": "INVALID_USERNAME", "message": "username must be 3-32 chars [a-zA-Z0-9_-]"})
+                    self._send_json(
+                        400,
+                        {"code": "INVALID_USERNAME", "message": "username is invalid or reserved"},
+                    )
                     return
                 if not _auth_security.validate_password(password):
                     self._send_json(400, {"code": "INVALID_PASSWORD", "message": "password must be 8-128 chars"})
+                    return
+                if get_user_password_hash(db_path, username) is not None:
+                    self._send_json(409, {"code": "USER_EXISTS", "message": "username already registered"})
                     return
                 pw_hash = _auth_security.hash_password(password)
                 created = register_user(db_path, username, pw_hash)
@@ -537,18 +553,21 @@ def make_handler(
             if user_id is None:
                 return
 
-            limiter_key = f"explain:{user_id}" if auth_required else f"explain:{self.address_string()}"
-            allowed, retry_after = explain_limiter.allow(limiter_key)
-            if not allowed:
-                self._send_json(
-                    429,
-                    {"code": "RATE_LIMITED", "message": "too many explain requests, please retry later"},
-                    extra_headers={"Retry-After": str(retry_after)},
-                )
-                return
+            if auth_required:
+                allowed, retry_after = explain_limiter.allow(f"explain:{user_id}")
+                if not allowed:
+                    self._send_json(
+                        429,
+                        {"code": "RATE_LIMITED", "message": "too many explain requests, please retry later"},
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
+                    return
 
             payload = self._read_json_body()
             if payload is None:
+                return
+
+            if self._resolve_user(requested_user_id=payload.get("user_id")) is None:
                 return
 
             topic = payload.get("topic")
@@ -630,6 +649,7 @@ def create_server(
     auth_secret: str | None = None,
     explain_rate_limit: tuple[int, float] = (20, 60.0),
     login_rate_limit: tuple[int, float] = (10, 60.0),
+    register_rate_limit: tuple[int, float] = (5, 60.0),
 ) -> ThreadingHTTPServer:
     init_db(db_path)
     return ThreadingHTTPServer(
@@ -641,6 +661,7 @@ def create_server(
             auth_secret=auth_secret,
             explain_rate_limit=explain_rate_limit,
             login_rate_limit=login_rate_limit,
+            register_rate_limit=register_rate_limit,
         ),
     )
 
