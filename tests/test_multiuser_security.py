@@ -379,6 +379,31 @@ class TestMultiUserSecurity(unittest.TestCase):
 
             # Local 'default' row remains intact in SQLite
             self.assertEqual(study_api.read_progress(self.db_path, "default", "git"), {"1": "mastered"})
+
+            # 3. Upgrade scenario: even if a legacy DB already contains a 'default' user row
+            #    and an unexpired token signed with the same secret, both login and token are rejected (401)
+            legacy_hash = auth_security.hash_password("legacy-default-pw-123")
+            study_api.register_user(self.db_path, "default", legacy_hash)
+
+            code_login, _, body_login = http_req(
+                f"{base2}/api/auth/login",
+                method="POST",
+                payload={"username": "default", "password": "legacy-default-pw-123"},
+            )
+            self.assertEqual(code_login, 401)
+            self.assertEqual(body_login["code"], "INVALID_CREDENTIALS")
+
+            legacy_token = auth_security.issue_token("default", self.secret, ttl_seconds=3600)
+            for method, path, body in (
+                ("GET", "/api/progress?topic=git", None),
+                ("PUT", "/api/progress", {"topic": "git", "card_id": 1, "status": "review"}),
+                ("DELETE", "/api/progress?topic=git", None),
+            ):
+                code_tok, _, body_tok = http_req(f"{base2}{path}", method=method, payload=body, token=legacy_token)
+                self.assertEqual(code_tok, 401, f"Legacy default token must be rejected for {method} {path}")
+                self.assertEqual(body_tok["code"], "UNAUTHORIZED")
+
+            self.assertEqual(study_api.read_progress(self.db_path, "default", "git"), {"1": "mastered"})
         finally:
             self._stop(srv2, t2)
 

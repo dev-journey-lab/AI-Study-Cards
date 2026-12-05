@@ -535,8 +535,8 @@ def make_handler(
                 if not isinstance(username, str) or not isinstance(password, str):
                     self._send_json(400, {"code": "INVALID_CREDENTIALS_PAYLOAD"})
                     return
-                stored_hash = get_user_password_hash(db_path, username)
-                # Constant-time check even when user does not exist
+                stored_hash = None if _auth_security.is_reserved_username(username) else get_user_password_hash(db_path, username)
+                # Constant-time check even when user does not exist or is reserved
                 valid = _auth_security.verify_password(password, stored_hash or dummy_hash) and stored_hash is not None
                 if not valid:
                     self._send_json(401, {"code": "INVALID_CREDENTIALS", "message": "invalid username or password"})

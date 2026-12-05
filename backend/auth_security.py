@@ -23,11 +23,15 @@ RESERVED_USERNAMES = {"default", "admin", "root", "system"}
 PBKDF2_ITERATIONS = 200_000
 
 
+def is_reserved_username(username: object) -> bool:
+    return isinstance(username, str) and username.lower() in RESERVED_USERNAMES
+
+
 def validate_username(username: object) -> bool:
     return (
         isinstance(username, str)
         and bool(USERNAME_RE.match(username))
-        and username.lower() not in RESERVED_USERNAMES
+        and not is_reserved_username(username)
     )
 
 
@@ -94,7 +98,13 @@ def verify_token(token: str, secret: str, now: float | None = None) -> str | Non
         return None
     sub = payload.get("sub")
     exp = payload.get("exp")
-    if not isinstance(sub, str) or not sub or isinstance(exp, bool) or not isinstance(exp, (int, float)):
+    if (
+        not isinstance(sub, str)
+        or not sub
+        or is_reserved_username(sub)
+        or isinstance(exp, bool)
+        or not isinstance(exp, (int, float))
+    ):
         return None
     ts = time.time() if now is None else now
     if ts >= exp:
