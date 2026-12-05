@@ -64,9 +64,9 @@ def upsert_progress(
                     """
                     SELECT user_id, topic, card_id, status
                     FROM review_events
-                    WHERE event_id = ?
+                    WHERE user_id = ? AND event_id = ?
                     """,
-                    (event_id,),
+                    (user_id, event_id),
                 ).fetchone()
                 if existing is not None:
                     if existing != (user_id, topic, card_id, status):
@@ -169,7 +169,7 @@ def delete_progress(db_path: Path, user_id: str, topic: str) -> None:
 
 
 def migrate_db(conn: sqlite3.Connection) -> int:
-    """Idempotently migrate card_progress to schema v1 while preserving existing rows."""
+    """Idempotently migrate card_progress, review_events, and users to schema v2 while preserving rows."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(card_progress)").fetchall()}
@@ -180,11 +180,47 @@ def migrate_db(conn: sqlite3.Connection) -> int:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS review_events (
-                event_id TEXT PRIMARY KEY,
+                event_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
                 topic TEXT NOT NULL,
                 card_id INTEGER NOT NULL,
                 status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, event_id)
+            )
+            """
+        )
+        # Upgrade v1 review_events (single-column PK on event_id) to composite PK (user_id, event_id)
+        re_info = conn.execute("PRAGMA table_info(review_events)").fetchall()
+        pk_cols = [row[1] for row in sorted((r for r in re_info if r[5] > 0), key=lambda r: r[5])]
+        if pk_cols != ["user_id", "event_id"]:
+            conn.execute(
+                """
+                CREATE TABLE review_events_v2 (
+                    event_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    card_id INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('mastered', 'review')),
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, event_id)
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO review_events_v2 (event_id, user_id, topic, card_id, status, created_at)
+                SELECT event_id, user_id, topic, card_id, status, created_at FROM review_events
+                """
+            )
+            conn.execute("DROP TABLE review_events")
+            conn.execute("ALTER TABLE review_events_v2 RENAME TO review_events")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                user_id TEXT PRIMARY KEY,
+                password_hash TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
             """
@@ -196,14 +232,39 @@ def migrate_db(conn: sqlite3.Connection) -> int:
             """
         )
         version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-        if version < 1:
-            conn.execute("PRAGMA user_version = 1")
-            version = 1
+        if version < 2:
+            conn.execute("PRAGMA user_version = 2")
+            version = 2
         conn.commit()
         return version
     except Exception:
         conn.rollback()
         raise
+
+
+def register_user(db_path: Path, username: str, password_hash: str) -> bool:
+    now = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO users (user_id, password_hash, created_at) VALUES (?, ?, ?)",
+                (username, password_hash, now),
+            )
+            conn.commit()
+            return cur.rowcount == 1
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def get_user_password_hash(db_path: Path, username: str) -> str | None:
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT password_hash FROM users WHERE user_id = ?",
+            (username,),
+        ).fetchone()
+    return str(row[0]) if row else None
 
 
 def explain_review_query(db_path: Path, user_id: str = "default", topic: str = "git") -> list[str]:
@@ -222,24 +283,88 @@ def explain_review_query(db_path: Path, user_id: str = "default", topic: str = "
     return [str(row[3]) for row in rows]
 
 
-def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None):
+def make_handler(
+    db_path: Path,
+    static_root: Path = ROOT,
+    explain_provider=None,
+    auth_required: bool = False,
+    auth_secret: str | None = None,
+    explain_rate_limit: tuple[int, float] = (20, 60.0),
+    login_rate_limit: tuple[int, float] = (10, 60.0),
+    register_rate_limit: tuple[int, float] = (5, 60.0),
+):
     allowed_html = {p.name for p in static_root.glob("*.html")}
+    import os as _os
+    import secrets as _secrets
     import sys as _sys
+
     backend_dir = str(Path(__file__).resolve().parent)
     if backend_dir not in _sys.path:
         _sys.path.insert(0, backend_dir)
+    import auth_security as _auth_security
     import explain_service as _explain_service
 
     active_explain_provider = explain_provider or _explain_service.local_grounded_provider
+    active_auth_secret = auth_secret or _os.environ.get("STUDY_AUTH_SECRET") or _secrets.token_urlsafe(32)
+    explain_limiter = _auth_security.SlidingWindowRateLimiter(*explain_rate_limit)
+    login_limiter = _auth_security.SlidingWindowRateLimiter(*login_rate_limit)
+    register_limiter = _auth_security.SlidingWindowRateLimiter(*register_rate_limit)
+    dummy_hash = _auth_security.hash_password("dummy-timing-guard-password")
 
     class StudyApiHandler(BaseHTTPRequestHandler):
-        def _send_json(self, code: int, payload: dict) -> None:
+        def _send_security_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+
+        def _send_json(self, code: int, payload: dict, extra_headers: dict[str, str] | None = None) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self._send_security_headers()
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
+
+        def _read_json_body(self) -> dict | None:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None or not raw_len.isdigit():
+                self._send_json(400, {"code": "INVALID_LENGTH", "message": "valid Content-Length required"})
+                return None
+            length = int(raw_len)
+            if length <= 0 or length > MAX_BODY_BYTES:
+                self._send_json(413 if length > MAX_BODY_BYTES else 400, {"code": "INVALID_BODY_SIZE"})
+                return None
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(400, {"code": "INVALID_JSON"})
+                return None
+            if not isinstance(payload, dict):
+                self._send_json(400, {"code": "INVALID_PAYLOAD"})
+                return None
+            return payload
+
+        def _resolve_user(self, requested_user_id: object = None) -> str | None:
+            if not auth_required:
+                return "default"
+            auth_header = self.headers.get("Authorization", "")
+            if not auth_header.startswith("Bearer "):
+                self._send_json(401, {"code": "UNAUTHORIZED", "message": "valid bearer token required"})
+                return None
+            token = auth_header[7:].strip()
+            authed_user = _auth_security.verify_token(token, active_auth_secret)
+            if authed_user is None:
+                self._send_json(401, {"code": "UNAUTHORIZED", "message": "invalid or expired bearer token"})
+                return None
+            if requested_user_id is not None and requested_user_id != authed_user:
+                self._send_json(403, {"code": "FORBIDDEN", "message": "cannot access another user's progress"})
+                return None
+            return authed_user
 
         def log_message(self, fmt: str, *args) -> None:
             # Structured concise log line for local troubleshooting
@@ -250,28 +375,38 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
             path = parsed.path
 
             if path == "/api/health":
-                self._send_json(200, {"status": "ok"})
+                self._send_json(200, {"status": "ok", "auth_required": auth_required})
                 return
 
             if path == "/api/progress":
                 qs = parse_qs(parsed.query)
+                req_uid_list = qs.get("user_id")
+                req_uid = req_uid_list[0] if req_uid_list else None
+                user_id = self._resolve_user(requested_user_id=req_uid)
+                if user_id is None:
+                    return
                 topics = qs.get("topic")
                 if not topics or len(topics) != 1 or topics[0] not in ALLOWED_TOPICS:
                     self._send_json(400, {"code": "INVALID_TOPIC", "message": "topic is invalid"})
                     return
                 topic = topics[0]
-                items = read_progress(db_path, "default", topic)
+                items = read_progress(db_path, user_id, topic)
                 self._send_json(200, {"topic": topic, "items": items})
                 return
 
             if path == "/api/progress/review":
                 qs = parse_qs(parsed.query)
+                req_uid_list = qs.get("user_id")
+                req_uid = req_uid_list[0] if req_uid_list else None
+                user_id = self._resolve_user(requested_user_id=req_uid)
+                if user_id is None:
+                    return
                 topics = qs.get("topic")
                 if not topics or len(topics) != 1 or topics[0] not in ALLOWED_TOPICS:
                     self._send_json(400, {"code": "INVALID_TOPIC", "message": "topic is invalid"})
                     return
                 topic = topics[0]
-                review_ids, items = read_review_snapshot(db_path, "default", topic)
+                review_ids, items = read_review_snapshot(db_path, user_id, topic)
                 self._send_json(200, {"topic": topic, "review_card_ids": review_ids, "items": items})
                 return
 
@@ -282,6 +417,7 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
+                self._send_security_headers()
                 self.end_headers()
                 self.wfile.write(data)
                 return
@@ -294,23 +430,12 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
                 self._send_json(404, {"code": "NOT_FOUND", "message": "route not found"})
                 return
 
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None or not raw_len.isdigit():
-                self._send_json(400, {"code": "INVALID_LENGTH", "message": "valid Content-Length required"})
-                return
-            length = int(raw_len)
-            if length <= 0 or length > MAX_BODY_BYTES:
-                self._send_json(413 if length > MAX_BODY_BYTES else 400, {"code": "INVALID_BODY_SIZE"})
+            payload = self._read_json_body()
+            if payload is None:
                 return
 
-            try:
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                self._send_json(400, {"code": "INVALID_JSON"})
-                return
-
-            if not isinstance(payload, dict):
-                self._send_json(400, {"code": "INVALID_PAYLOAD"})
+            user_id = self._resolve_user(requested_user_id=payload.get("user_id"))
+            if user_id is None:
                 return
 
             topic = payload.get("topic")
@@ -335,7 +460,7 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
 
             try:
                 count, review_count, current_status, replayed = upsert_progress(
-                    db_path, "default", topic, card_id, status, event_id=event_id
+                    db_path, user_id, topic, card_id, status, event_id=event_id
                 )
             except EventConflictError:
                 self._send_json(
@@ -358,27 +483,91 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+
+            if parsed.path == "/api/auth/register":
+                allowed, retry_after = register_limiter.allow(f"register:{self.address_string()}")
+                if not allowed:
+                    self._send_json(
+                        429,
+                        {"code": "RATE_LIMITED", "message": "too many registration attempts, please retry later"},
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
+                    return
+                payload = self._read_json_body()
+                if payload is None:
+                    return
+                username = payload.get("username")
+                password = payload.get("password")
+                if not _auth_security.validate_username(username):
+                    self._send_json(
+                        400,
+                        {"code": "INVALID_USERNAME", "message": "username is invalid or reserved"},
+                    )
+                    return
+                if not _auth_security.validate_password(password):
+                    self._send_json(400, {"code": "INVALID_PASSWORD", "message": "password must be 8-128 chars"})
+                    return
+                if get_user_password_hash(db_path, username) is not None:
+                    self._send_json(409, {"code": "USER_EXISTS", "message": "username already registered"})
+                    return
+                pw_hash = _auth_security.hash_password(password)
+                created = register_user(db_path, username, pw_hash)
+                if not created:
+                    self._send_json(409, {"code": "USER_EXISTS", "message": "username already registered"})
+                    return
+                self._send_json(201, {"ok": True, "user_id": username})
+                return
+
+            if parsed.path == "/api/auth/login":
+                allowed, retry_after = login_limiter.allow(f"login:{self.address_string()}")
+                if not allowed:
+                    self._send_json(
+                        429,
+                        {"code": "RATE_LIMITED", "message": "too many login attempts, please retry later"},
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
+                    return
+                payload = self._read_json_body()
+                if payload is None:
+                    return
+                username = payload.get("username")
+                password = payload.get("password")
+                if not isinstance(username, str) or not isinstance(password, str):
+                    self._send_json(400, {"code": "INVALID_CREDENTIALS_PAYLOAD"})
+                    return
+                stored_hash = None if _auth_security.is_reserved_username(username) else get_user_password_hash(db_path, username)
+                # Constant-time check even when user does not exist or is reserved
+                valid = _auth_security.verify_password(password, stored_hash or dummy_hash) and stored_hash is not None
+                if not valid:
+                    self._send_json(401, {"code": "INVALID_CREDENTIALS", "message": "invalid username or password"})
+                    return
+                token = _auth_security.issue_token(username, active_auth_secret, ttl_seconds=3600)
+                self._send_json(200, {"ok": True, "user_id": username, "token": token, "expires_in": 3600})
+                return
+
             if parsed.path != "/api/explain":
                 self._send_json(404, {"code": "NOT_FOUND", "message": "route not found"})
                 return
 
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None or not raw_len.isdigit():
-                self._send_json(400, {"code": "INVALID_LENGTH", "message": "valid Content-Length required"})
-                return
-            length = int(raw_len)
-            if length <= 0 or length > MAX_BODY_BYTES:
-                self._send_json(413 if length > MAX_BODY_BYTES else 400, {"code": "INVALID_BODY_SIZE"})
+            user_id = self._resolve_user()
+            if user_id is None:
                 return
 
-            try:
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                self._send_json(400, {"code": "INVALID_JSON"})
+            if auth_required:
+                allowed, retry_after = explain_limiter.allow(f"explain:{user_id}")
+                if not allowed:
+                    self._send_json(
+                        429,
+                        {"code": "RATE_LIMITED", "message": "too many explain requests, please retry later"},
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
+                    return
+
+            payload = self._read_json_body()
+            if payload is None:
                 return
 
-            if not isinstance(payload, dict):
-                self._send_json(400, {"code": "INVALID_PAYLOAD"})
+            if self._resolve_user(requested_user_id=payload.get("user_id")) is None:
                 return
 
             topic = payload.get("topic")
@@ -436,11 +625,16 @@ def make_handler(db_path: Path, static_root: Path = ROOT, explain_provider=None)
                 self._send_json(404, {"code": "NOT_FOUND"})
                 return
             qs = parse_qs(parsed.query)
+            req_uid_list = qs.get("user_id")
+            req_uid = req_uid_list[0] if req_uid_list else None
+            user_id = self._resolve_user(requested_user_id=req_uid)
+            if user_id is None:
+                return
             topics = qs.get("topic")
             if not topics or len(topics) != 1 or topics[0] not in ALLOWED_TOPICS:
                 self._send_json(400, {"code": "INVALID_TOPIC"})
                 return
-            delete_progress(db_path, "default", topics[0])
+            delete_progress(db_path, user_id, topics[0])
             self._send_json(200, {"ok": True, "topic": topics[0]})
 
     return StudyApiHandler
@@ -451,9 +645,25 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8787,
     explain_provider=None,
+    auth_required: bool = False,
+    auth_secret: str | None = None,
+    explain_rate_limit: tuple[int, float] = (20, 60.0),
+    login_rate_limit: tuple[int, float] = (10, 60.0),
+    register_rate_limit: tuple[int, float] = (5, 60.0),
 ) -> ThreadingHTTPServer:
     init_db(db_path)
-    return ThreadingHTTPServer((host, port), make_handler(db_path, explain_provider=explain_provider))
+    return ThreadingHTTPServer(
+        (host, port),
+        make_handler(
+            db_path,
+            explain_provider=explain_provider,
+            auth_required=auth_required,
+            auth_secret=auth_secret,
+            explain_rate_limit=explain_rate_limit,
+            login_rate_limit=login_rate_limit,
+            register_rate_limit=register_rate_limit,
+        ),
+    )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -466,6 +676,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
+    parser.add_argument(
+        "--require-auth",
+        action="store_true",
+        help="Enable multi-user Bearer token authentication and per-user isolation",
+    )
     parser.add_argument(
         "--explain-review",
         action="store_true",
@@ -483,8 +698,9 @@ if __name__ == "__main__":
         for line in explain_review_query(args.db):
             print(line)
         raise SystemExit(0)
-    srv = create_server(db_path=args.db, host=args.host, port=args.port)
-    print(f"[study-api] Serving http://{args.host}:{args.port} (SQLite: {args.db})", flush=True)
+    srv = create_server(db_path=args.db, host=args.host, port=args.port, auth_required=args.require_auth)
+    mode = "multi-user auth" if args.require_auth else "local single-user"
+    print(f"[study-api] Serving http://{args.host}:{args.port} ({mode}, SQLite: {args.db})", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
