@@ -348,9 +348,9 @@ python3 -m unittest tests/test_explain_eval.py -v</pre>
     <!-- VIEW 3: Architecture -->
     <div id="view-arch" class="hidden">
       <div class="card">
-        <div class="q-num" style="display:inline-block;margin-bottom:8px;">1. 「解釋這張卡」三關驗收管線</div>
-        <div class="question-text" style="font-size:16px;">先驗結構、再驗引文逐字存在、最後由評測抓語意矛盾</div>
-        <pre class="code-block">POST /api/explain {"topic":"git","card_id":1,"question":"..."}
+        <div class="q-num" style="display:inline-block;margin-bottom:8px;">1. 線上 HTTP 防線 vs. 離線 AI 評測</div>
+        <div class="question-text" style="font-size:16px;">線上守結構與引文忠實度；離線評測另外抓語意矛盾</div>
+        <pre class="code-block">【線上請求】POST /api/explain {"topic":"git","card_id":1,"question":"..."}
    ▼
 [輸出白名單 + 密鑰脫敏] _sanitize_and_redact_payload()
    ▼
@@ -360,20 +360,23 @@ python3 -m unittest tests/test_explain_eval.py -v</pre>
 [第 2 關：引用忠實度] validate_citation_fidelity()
    └─ 捏造引文／非 answered 卻附引文 ──▶ 502 INVALID_EXPLAIN_CITATIONS
    ▼
-[上線前離線評測：第 3 關] scripts/run_explain_eval.py（11 題基準）
-   └─ 檢查 status + must_contain + must_not_contain ──▶ 抓出「引文對但答案矛盾」</pre>
+通過前兩關 ──▶ 回傳 HTTP 200（或 504 逾時降級）
+
+【離線評測】python3 scripts/run_explain_eval.py（11 題基準，另行執行）
+   └─ 跑完 Schema + 引用忠實度 + 內容評測（must_contain / must_not_contain）
+      ──▶ 抓出「引文逐字對，但答案與引文矛盾」的 content_ok: false</pre>
       </div>
 
       <div class="card">
-        <div class="q-num" style="display:inline-block;margin-bottom:8px;">2. 三個代表案例在各關的結果對照</div>
+        <div class="q-num" style="display:inline-block;margin-bottom:8px;">2. 三個代表案例：HTTP 回應 vs. 離線評測對照</div>
         <table class="cmp-table">
           <thead>
             <tr>
               <th>案例</th>
               <th>Schema</th>
               <th>引用忠實度</th>
-              <th>內容評測</th>
-              <th>最終結果</th>
+              <th>/api/explain 回應</th>
+              <th>離線評測結果</th>
             </tr>
           </thead>
           <tbody>
@@ -381,22 +384,22 @@ python3 -m unittest tests/test_explain_eval.py -v</pre>
               <td>1. 格式與內容皆正確</td>
               <td>通過</td>
               <td>通過</td>
-              <td>通過</td>
               <td><code>200 answered</code></td>
+              <td><code>passed: true</code></td>
             </tr>
             <tr>
               <td>2. JSON 合規但捏造引文</td>
               <td>通過</td>
               <td><b>失敗</b></td>
-              <td>不放行</td>
-              <td><code>502</code> 攔截</td>
+              <td><b><code>502</code> 攔截</b></td>
+              <td><code>citation_fidelity_ok: false</code></td>
             </tr>
             <tr>
               <td>3. 引文逐字對但答案矛盾</td>
               <td>通過</td>
               <td>通過</td>
-              <td><b>失敗</b></td>
-              <td>評測標記 <code>content_ok: false</code></td>
+              <td><code>200 answered</code></td>
+              <td><b><code>content_ok: false</code></b></td>
             </tr>
           </tbody>
         </table>
@@ -638,6 +641,9 @@ python3 -m unittest tests/test_explain_eval.py -v</pre>
 {
   "status": "answered",
   "answer": "根據題卡 git:Q1：2. Staging Area（暫存區 / Index）：透過 git add 挑選「準備打包進下次提交」的變更。",
+  "key_points": [
+    "2. Staging Area（暫存區 / Index）：透過 git add 挑選「準備打包進下次提交」的變更。"
+  ],
   "citations": [
     {"source_id": "git:Q1", "quote": "2. Staging Area（暫存區 / Index）：透過 git add 挑選「準備打包進下次提交」的變更。"}
   ],
@@ -801,8 +807,17 @@ SUMMARY: overall=11/11 schema=11/11 citation_fidelity=11/11 status=11/11 avg_lat
       if (!list.length) return;
       saveCardStatus(list[currentIdx].id, state);
       updateBadges();
-      if (state === "mastered") nextCard();
-      else renderCard();
+      if (state === "mastered") {
+        if (currentCat === "review") {
+          showAns = false;
+          showHint = false;
+          renderCard();
+        } else {
+          nextCard();
+        }
+      } else {
+        renderCard();
+      }
     }
 
     function renderList() {
