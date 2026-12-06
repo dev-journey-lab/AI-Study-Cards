@@ -74,7 +74,9 @@ class TestDockerArtifacts(unittest.TestCase):
         self.assertNotIn("尚未內建 Dockerfile", html)
         for token in [
             "compose.yaml",
-            "docker compose up -d --build",
+            "docker compose up -d --build --wait",
+            "docker compose down && docker compose up -d --build --wait",
+            "docker compose --profile auth up -d --build --wait study-api-auth",
             "/api/health",
             "study_data",
             "--require-auth",

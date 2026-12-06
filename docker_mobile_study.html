@@ -269,8 +269,8 @@
           <summary>🧪 本機容器化實作（使用本專案 Dockerfile + compose.yaml 驗證三件事）</summary>
           <div style="margin-top:8px;line-height:1.55;">
             <div>本倉庫已內建 <code>Dockerfile</code>、<code>.dockerignore</code> 與 <code>compose.yaml</code>，可將 <code>backend/study_api.py</code> 打包成容器化單體並在本機完成三項驗證：</div>
-            <pre class="code-block"># 1. 啟動容器並驗證埠映射、日誌與 /api/health -> 200
-docker compose up -d --build
+            <pre class="code-block"># 1. 啟動容器並等待 HEALTHCHECK 就緒，驗證埠映射、日誌與 /api/health -> 200
+docker compose up -d --build --wait
 docker compose ps
 docker compose logs --tail 20 study-api
 curl -i http://127.0.0.1:8787/api/health
@@ -279,11 +279,11 @@ curl -i http://127.0.0.1:8787/api/health
 curl -s -X PUT http://127.0.0.1:8787/api/progress \
   -H "Content-Type: application/json" \
   -d '{"topic":"git","card_id":1,"status":"mastered"}'
-docker compose down && docker compose up -d --build
+docker compose down && docker compose up -d --build --wait
 curl -s "http://127.0.0.1:8787/api/progress?topic=git"
 
-# 3. 啟動 --require-auth 模式，驗證未登入請求被攔截回 401
-docker compose --profile auth up -d --build study-api-auth
+# 3. 啟動 --require-auth 模式並等待就緒，驗證未登入請求被攔截回 401
+docker compose --profile auth up -d --build --wait study-api-auth
 curl -i http://127.0.0.1:8788/api/health
 curl -i "http://127.0.0.1:8788/api/progress?topic=git"
 
