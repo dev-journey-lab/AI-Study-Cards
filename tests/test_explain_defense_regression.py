@@ -139,7 +139,7 @@ class TestExplainDefenseRegression(unittest.TestCase):
         def contradictory_provider(card, question, timeout_ms):
             return {
                 "status": "answered",
-                "answer": "git add 會直接把修改推送到遠端倉庫，不需要 commit。",
+                "answer": "git add 把修改放到 Staging Area，但也會直接把修改推送到遠端倉庫，不需要 commit。",
                 "key_points": ["直接推送到遠端"],
                 "citations": [{"source_id": card.source_id, "quote": card.ans[1]}],
                 "follow_up_question": None,
@@ -175,6 +175,10 @@ class TestExplainDefenseRegression(unittest.TestCase):
             self.assertTrue(case["status_ok"])
             self.assertFalse(case["content_ok"])
             self.assertFalse(case["passed"])
+            self.assertEqual(
+                case["errors"],
+                ["answer contains forbidden/contradictory terms: ['直接把修改推送到遠端倉庫']"],
+            )
 
     def test_4_cross_user_request_returns_403_before_calling_model(self):
         """Unauthorized and cross-account /api/explain calls must stop before provider execution."""
