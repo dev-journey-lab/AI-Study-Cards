@@ -1,0 +1,38 @@
+services:
+  study-api:
+    build: .
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - study_data:/app/data
+    command:
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8787"
+      - "--db"
+      - "/app/data/study_progress.db"
+    restart: unless-stopped
+
+  study-api-auth:
+    build: .
+    profiles: ["auth"]
+    ports:
+      - "127.0.0.1:8788:8787"
+    volumes:
+      - study_data:/app/data
+    environment:
+      # Optional: pass STUDY_AUTH_SECRET from host shell or --env-file to keep tokens valid across restarts
+      STUDY_AUTH_SECRET: ${STUDY_AUTH_SECRET:-}
+    command:
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8787"
+      - "--db"
+      - "/app/data/study_progress.db"
+      - "--require-auth"
+    restart: unless-stopped
+
+volumes:
+  study_data:
