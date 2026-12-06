@@ -72,11 +72,15 @@ class TestDockerArtifacts(unittest.TestCase):
     def test_docker_study_page_documents_runnable_compose_lab(self):
         html = (ROOT / "docker_mobile_study.html").read_text(encoding="utf-8")
         self.assertNotIn("尚未內建 Dockerfile", html)
-        for token in [
-            "compose.yaml",
+        lines = {line.strip() for line in html.splitlines()}
+        for exact_cmd in [
             "docker compose up -d --build --wait",
             "docker compose down && docker compose up -d --build --wait",
             "docker compose --profile auth up -d --build --wait study-api-auth",
+        ]:
+            self.assertIn(exact_cmd, lines, f"Missing exact command line {exact_cmd!r} in docker_mobile_study.html")
+        for token in [
+            "compose.yaml",
             "/api/health",
             "study_data",
             "--require-auth",
