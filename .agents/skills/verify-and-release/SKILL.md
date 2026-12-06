@@ -27,13 +27,28 @@ git diff main --check
 ```
 
 ### 2. Isolated Docker Compose Verification (When Docker / Compose / Runtime Changed)
-Use a unique Compose project name and isolated host ports so existing learning
-progress and user accounts in the default `study_data` volume are never touched.
+Use a unique Compose project name, isolated host ports, fail-fast execution
+(`bash -euo pipefail`), and programmatic container/volume isolation checks
+before any write or `down -v` cleanup so existing learning progress and user
+accounts in the default `study_data` volume are never touched.
 
 ```bash
+bash -euo pipefail <<'EOF'
 SMOKE_PROJECT="study-smoke-$(date +%s)-$$"
+EXPECTED_VOL="${SMOKE_PROJECT}_study_data"
 SMOKE_OVERRIDE="$(mktemp -t compose-smoke-override.XXXXXX.yaml)"
-cat > "$SMOKE_OVERRIDE" <<'EOF'
+AUTH_BODY="$(mktemp -t compose-smoke-auth.XXXXXX.json)"
+ISOLATION_VERIFIED=0
+
+cleanup() {
+  if [ "$ISOLATION_VERIFIED" -eq 1 ]; then
+    docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth down -v >/dev/null 2>&1 || true
+  fi
+  rm -f "$SMOKE_OVERRIDE" "$AUTH_BODY"
+}
+trap cleanup EXIT
+
+cat > "$SMOKE_OVERRIDE" <<'YAML'
 services:
   study-api:
     ports: !override
@@ -41,29 +56,51 @@ services:
   study-api-auth:
     ports: !override
       - "127.0.0.1:18788:8787"
-EOF
+YAML
 
-# Check 1: Build, wait for HEALTHCHECK, verify /api/health -> 200
+verify_isolated_mount() {
+  local service="$1"
+  local cid
+  cid="$(docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth ps -q "$service")"
+  test -n "$cid"
+  local proj vol
+  proj="$(docker inspect "$cid" --format '{{index .Config.Labels "com.docker.compose.project"}}')"
+  vol="$(docker inspect "$cid" --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}')"
+  if [ "$proj" != "$SMOKE_PROJECT" ] || [ "$vol" != "$EXPECTED_VOL" ]; then
+    echo "ERROR: isolation check failed for $service (project=$proj, volume=$vol, expected=$EXPECTED_VOL)" >&2
+    ISOLATION_VERIFIED=0
+    return 1
+  fi
+  ISOLATION_VERIFIED=1
+}
+
+# Check 1: Build, wait for HEALTHCHECK, verify isolation + /api/health (200)
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" up -d --build --wait
-curl -fsS http://127.0.0.1:18787/api/health
+verify_isolated_mount study-api
+curl -fsS http://127.0.0.1:18787/api/health \
+  | python3 -c "import json, sys; d = json.load(sys.stdin); assert d == {'status': 'ok', 'auth_required': False}, d"
 
 # Check 2: SQLite Volume persistence across container recreation
 curl -fsS -X PUT http://127.0.0.1:18787/api/progress \
   -H "Content-Type: application/json" \
-  -d '{"topic":"git","card_id":1,"status":"mastered"}'
+  -d '{"topic":"git","card_id":1,"status":"mastered"}' > /dev/null
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" down
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" up -d --build --wait
-curl -fsS "http://127.0.0.1:18787/api/progress?topic=git"
+verify_isolated_mount study-api
+curl -fsS "http://127.0.0.1:18787/api/progress?topic=git" \
+  | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['items'].get('1') == 'mastered', d"
 
-# Check 3: Multi-user --require-auth returns 401 on unauthenticated request
+# Check 3: Multi-user --require-auth returns 200 on /api/health and 401 on /api/progress
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth up -d --build --wait study-api-auth
-curl -fsS http://127.0.0.1:18788/api/health
-curl -i "http://127.0.0.1:18788/api/progress?topic=git"
+verify_isolated_mount study-api-auth
+curl -fsS http://127.0.0.1:18788/api/health \
+  | python3 -c "import json, sys; d = json.load(sys.stdin); assert d == {'status': 'ok', 'auth_required': True}, d"
+status_code="$(curl -s -o "$AUTH_BODY" -w "%{http_code}" "http://127.0.0.1:18788/api/progress?topic=git")"
+test "$status_code" = "401"
+python3 -c "import json, sys; d = json.load(open(sys.argv[1])); assert d.get('code') == 'UNAUTHORIZED', d" "$AUTH_BODY"
 
-# Confirm only the isolated smoke volume is mounted before removing it with -v
-docker inspect "${SMOKE_PROJECT}-study-api-1" --format '{{range .Mounts}}{{.Name}}{{end}}'
-docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth down -v
-rm -f "$SMOKE_OVERRIDE"
+echo "ALL 3 ISOLATED DOCKER SMOKE CHECKS PASSED ($SMOKE_PROJECT)"
+EOF
 ```
 
 > **macOS Troubleshooting**: If `docker` or `docker-credential-desktop` is not in
