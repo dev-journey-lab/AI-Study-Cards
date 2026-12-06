@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,8 +22,49 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run unit test suite
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run full unit and frontend test suite
         run: python3 -m unittest discover -s tests -v
 
-      - name: Run guardrail demo under optimized mode (-O)
+      - name: Run 11-case AI explain benchmark
+        run: python3 scripts/run_explain_eval.py
+
+      - name: Run guardrail check under optimized mode (-O)
         run: python3 -O scripts/verify_ai_guardrails.py
+
+  docker-smoke:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify container build and /api/health (200)
+        run: |
+          docker compose up -d --build --wait
+          docker compose ps
+          curl -fsS http://127.0.0.1:8787/api/health | python3 -c "import json, sys; d = json.load(sys.stdin); assert d == {'status': 'ok', 'auth_required': False}, d"
+
+      - name: Verify SQLite Volume persistence across container rebuild
+        run: |
+          curl -fsS -X PUT http://127.0.0.1:8787/api/progress \
+            -H "Content-Type: application/json" \
+            -d '{"topic":"git","card_id":1,"status":"mastered"}' > /dev/null
+          docker compose down && docker compose up -d --build --wait
+          curl -fsS "http://127.0.0.1:8787/api/progress?topic=git" | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['items'].get('1') == 'mastered', d"
+
+      - name: Verify --require-auth rejects unauthenticated requests (401)
+        run: |
+          docker compose --profile auth up -d --build --wait study-api-auth
+          curl -fsS http://127.0.0.1:8788/api/health | python3 -c "import json, sys; d = json.load(sys.stdin); assert d == {'status': 'ok', 'auth_required': True}, d"
+          status_code=$(curl -s -o /tmp/auth_body.json -w "%{http_code}" "http://127.0.0.1:8788/api/progress?topic=git")
+          test "$status_code" = "401"
+          python3 -c "import json; d = json.load(open('/tmp/auth_body.json')); assert d.get('code') == 'UNAUTHORIZED', d"
+
+      - name: Clean up containers and test volume
+        if: always()
+        run: docker compose --profile auth down -v
