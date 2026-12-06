@@ -42,7 +42,11 @@ ISOLATION_VERIFIED=0
 
 cleanup() {
   if [ "$ISOLATION_VERIFIED" -eq 1 ]; then
-    docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth down -v >/dev/null 2>&1 || true
+    local vol_proj=""
+    vol_proj="$(docker volume inspect "$EXPECTED_VOL" --format '{{index .Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
+    if [ "$vol_proj" = "$SMOKE_PROJECT" ]; then
+      docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth down -v >/dev/null 2>&1 || true
+    fi
   fi
   rm -f "$SMOKE_OVERRIDE" "$AUTH_BODY"
 }
@@ -59,22 +63,24 @@ services:
 YAML
 
 verify_isolated_mount() {
+  ISOLATION_VERIFIED=0
   local service="$1"
   local cid
   cid="$(docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth ps -q "$service")"
   test -n "$cid"
-  local proj vol
+  local proj vol vol_proj
   proj="$(docker inspect "$cid" --format '{{index .Config.Labels "com.docker.compose.project"}}')"
   vol="$(docker inspect "$cid" --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}')"
-  if [ "$proj" != "$SMOKE_PROJECT" ] || [ "$vol" != "$EXPECTED_VOL" ]; then
-    echo "ERROR: isolation check failed for $service (project=$proj, volume=$vol, expected=$EXPECTED_VOL)" >&2
-    ISOLATION_VERIFIED=0
+  vol_proj="$(docker volume inspect "$EXPECTED_VOL" --format '{{index .Labels "com.docker.compose.project"}}')"
+  if [ "$proj" != "$SMOKE_PROJECT" ] || [ "$vol" != "$EXPECTED_VOL" ] || [ "$vol_proj" != "$SMOKE_PROJECT" ]; then
+    echo "ERROR: isolation check failed for $service (project=$proj, volume=$vol, vol_project=$vol_proj, expected=$EXPECTED_VOL)" >&2
     return 1
   fi
   ISOLATION_VERIFIED=1
 }
 
 # Check 1: Build, wait for HEALTHCHECK, verify isolation + /api/health (200)
+ISOLATION_VERIFIED=0
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" up -d --build --wait
 verify_isolated_mount study-api
 curl -fsS http://127.0.0.1:18787/api/health \
@@ -85,12 +91,14 @@ curl -fsS -X PUT http://127.0.0.1:18787/api/progress \
   -H "Content-Type: application/json" \
   -d '{"topic":"git","card_id":1,"status":"mastered"}' > /dev/null
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" down
+ISOLATION_VERIFIED=0
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" up -d --build --wait
 verify_isolated_mount study-api
 curl -fsS "http://127.0.0.1:18787/api/progress?topic=git" \
   | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['items'].get('1') == 'mastered', d"
 
 # Check 3: Multi-user --require-auth returns 200 on /api/health and 401 on /api/progress
+ISOLATION_VERIFIED=0
 docker compose -p "$SMOKE_PROJECT" -f compose.yaml -f "$SMOKE_OVERRIDE" --profile auth up -d --build --wait study-api-auth
 verify_isolated_mount study-api-auth
 curl -fsS http://127.0.0.1:18788/api/health \
