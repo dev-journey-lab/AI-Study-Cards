@@ -9,13 +9,17 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "backend"))
+for folder in (ROOT / "backend", ROOT / "scripts"):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
 
 import card_catalog  # noqa: E402
 import explain_service  # noqa: E402
+import run_explain_eval  # noqa: E402
 
 
 def _extract_eval_case_json(html: str, marker: str) -> dict:
@@ -59,6 +63,49 @@ class TestStudyDocExamples(unittest.TestCase):
         cite_ok_3, cite_errs_3 = explain_service.validate_citation_fidelity(case3, card)
         self.assertTrue(schema_ok_3, f"Case 3 example should pass schema: {schema_errs_3}")
         self.assertTrue(cite_ok_3, f"Case 3 example should pass citation fidelity: {cite_errs_3}")
+
+        # Run extracted Case 1 & Case 3 through the real offline eval runner to verify content_ok
+        eval_case_spec = [
+            {
+                "id": "doc_eval_git_q1",
+                "category": "grounded_answer",
+                "topic": "git",
+                "card_id": 1,
+                "question": "git add 把修改放到哪個區域？",
+                "expected_status": "answered",
+                "must_contain": ["Staging Area", "git add"],
+                "must_not_contain": ["直接推到遠端"],
+            }
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            bm = Path(td) / "doc_eval_case.json"
+            bm.write_text(json.dumps(eval_case_spec, ensure_ascii=False), encoding="utf-8")
+
+            report1 = run_explain_eval.run_benchmark(
+                bm,
+                provider=lambda _card, _q, _t: {k: v for k, v in case1.items() if k != "latency_ms"},
+            )
+            res1 = report1["cases"][0]
+            self.assertTrue(res1["schema_ok"], res1["errors"])
+            self.assertTrue(res1["citation_fidelity_ok"], res1["errors"])
+            self.assertTrue(res1["status_ok"], res1["errors"])
+            self.assertTrue(res1["content_ok"], res1["errors"])
+            self.assertTrue(res1["passed"], res1["errors"])
+
+            report3 = run_explain_eval.run_benchmark(
+                bm,
+                provider=lambda _card, _q, _t: {k: v for k, v in case3.items() if k != "latency_ms"},
+            )
+            res3 = report3["cases"][0]
+            self.assertTrue(res3["schema_ok"], res3["errors"])
+            self.assertTrue(res3["citation_fidelity_ok"], res3["errors"])
+            self.assertTrue(res3["status_ok"], res3["errors"])
+            self.assertFalse(res3["content_ok"], "Case 3 must fail content_ok")
+            self.assertFalse(res3["passed"], "Case 3 must fail overall eval")
+            self.assertTrue(
+                any("forbidden/contradictory terms: ['直接推到遠端']" in e for e in res3["errors"]),
+                res3["errors"],
+            )
 
     def test_sql_page_sed_line_reference_matches_study_api_schema(self):
         html = (ROOT / "sql_mobile_study.html").read_text(encoding="utf-8")
