@@ -72,6 +72,58 @@ class TestStudyCardsSite(unittest.TestCase):
             self.assertIn(m_card.group(1), index_text, f"{m_card.group(1)} missing from index.html")
             self.assertIn(m_unit.group(1), index_text, f"{m_unit.group(1)} missing from index.html")
 
+    def test_deck_card_counts_and_category_pills_match_actual_cards(self):
+        """Ensure index.html totals, page badges, and category pills match CARDS arrays."""
+        index_text = (ROOT / "index.html").read_text(encoding="utf-8")
+        deck_entries = re.findall(
+            r'href:\s*"([^"]+\.html)"[\s\S]*?total:\s*(\d+)',
+            index_text,
+        )
+        self.assertEqual(len(deck_entries), 11, f"Expected 11 decks in index.html, got {len(deck_entries)}")
+
+        grand_total = 0
+        for href, expected_total_str in deck_entries:
+            expected_total = int(expected_total_str)
+            grand_total += expected_total
+            page_text = (ROOT / href).read_text(encoding="utf-8")
+
+            m_cards = re.search(r"const CARDS = \[(.*?)\n\s*\];", page_text, re.DOTALL)
+            self.assertIsNotNone(m_cards, f"Could not find CARDS array in {href}")
+            cards_block = m_cards.group(1)
+
+            card_ids = [int(x) for x in re.findall(r"\bid:\s*(\d+),", cards_block)]
+            self.assertEqual(
+                card_ids,
+                list(range(1, expected_total + 1)),
+                f"Card IDs mismatch in {href}: expected 1..{expected_total}, got {card_ids}",
+            )
+            m_badge = re.search(r'id="progress-badge"[^>]*>已記住 0 / (\d+)<', page_text)
+            self.assertIsNotNone(m_badge, f"Missing progress-badge in {href}")
+            self.assertEqual(int(m_badge.group(1)), expected_total, f"Badge count mismatch in {href}")
+
+            m_all = re.search(r'id="cat-all"[^>]*>全部 \((\d+)\)<', page_text)
+            self.assertIsNotNone(m_all, f"Missing cat-all pill in {href}")
+            self.assertEqual(int(m_all.group(1)), expected_total, f"All-pill count mismatch in {href}")
+
+            cats = re.findall(r'\bcat:\s*"([^"]+)"', cards_block)
+            cat_counts = {}
+            for cat in cats:
+                cat_counts[cat] = cat_counts.get(cat, 0) + 1
+            for cat, count in cat_counts.items():
+                m_cat = re.search(rf'id="cat-{re.escape(cat)}"[^>]*>[^<]*\((\d+)\)<', page_text)
+                self.assertIsNotNone(m_cat, f"Missing cat-{cat} pill in {href}")
+                self.assertEqual(
+                    int(m_cat.group(1)),
+                    count,
+                    f"Category pill count mismatch for {cat} ({count}) in {href}",
+                )
+
+        self.assertIn(
+            f"0 / {grand_total} 題",
+            index_text,
+            f"Grand total placeholder in index.html should match {grand_total}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
