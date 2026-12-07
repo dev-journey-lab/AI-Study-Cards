@@ -475,7 +475,7 @@
         <h1 class="title">🌐 API 流程記憶卡</h1>
       </div>
       <div class="header-actions">
-        <span id="progress-badge" class="badge-progress">已記住 0 / 10</span>
+        <span id="progress-badge" class="badge-progress">已記住 0 / 11</span>
         <button onclick="toggleTheme()" class="icon-btn" title="切換深淺色">🌓</button>
         <button onclick="resetAll()" class="icon-btn" title="重置進度">重置</button>
       </div>
@@ -489,9 +489,9 @@
     </div>
 
     <div id="cat-bar" class="cat-bar hidden">
-      <button id="cat-all" class="cat-pill active" onclick="setCategory('all')">全部 (10)</button>
+      <button id="cat-all" class="cat-pill active" onclick="setCategory('all')">全部 (11)</button>
       <button id="cat-http" class="cat-pill" onclick="setCategory('http')">請求與回應 (4)</button>
-      <button id="cat-rest" class="cat-pill" onclick="setCategory('rest')">REST 與狀態碼 (3)</button>
+      <button id="cat-rest" class="cat-pill" onclick="setCategory('rest')">REST 與狀態碼 (4)</button>
       <button id="cat-auth" class="cat-pill" onclick="setCategory('auth')">驗證與除錯 (3)</button>
       <button id="cat-review" class="cat-pill" onclick="setCategory('review')">待複習 (0)</button>
     </div>
@@ -534,7 +534,7 @@
       <div id="touch-card" class="card">
         <div class="card-meta">
           <div class="meta-left">
-            <span id="c-index" class="q-num">Q1 (1/10)</span>
+            <span id="c-index" class="q-num">Q1 (1/11)</span>
             <span id="c-cat" class="q-cat">請求與回應</span>
             <span id="c-status" class="status-tag hidden"></span>
           </div>
@@ -749,6 +749,18 @@
           "• <b>Step 3 Copy as cURL 獨立驗證</b>：在 Network 對請求按右鍵「Copy as cURL」貼到終端機執行，快速排除前端狀態與瀏覽器快取干擾。"
         ],
         code: "curl -i -X POST https://api.example.com/v1/cards \\\n  -H \"Authorization: Bearer <TOKEN>\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"title\":\"API Flow\"}'"
+      },
+      {
+        id: 11,
+        cat: "rest",
+        catName: "REST 與狀態碼",
+        q: "兩人同時開啟同一筆關鍵設定編輯，如何避免後存的人默默蓋掉先存的人？為什麼高稽核系統常採 Append-Only（只增不改）？",
+        hint: "送出更新時多帶上「編輯時看到的基底版本號」，版本不符該回哪個 4xx 狀態碼？",
+        ans: [
+          "• <b>1. 樂觀並發控制（Optimistic Concurrency）</b>：前端送出更新時一併帶上編輯時依據的基底版本（如 <code>baseVersion</code>／<code>baseTimestamp</code>）；兩人同時儲存時，基底比對與新增須在同一交易內具備序列化保護，版本不符即回傳 <b><code>409 Conflict</code></b> 提示重新載入。",
+          "• <b>2. Append-Only（只增不改）</b>：Append-Only 由寫入邏輯與資料庫權限共同落實。每次異動新增版本，應用程式使用的 DB 帳號對歷程資料只有必要的讀取與新增權限（<code>SELECT</code>／<code>INSERT</code>），即使 API 層出錯也無法刪除或竄改歷史紀錄。"
+        ],
+        code: "POST /api/v1/settings/revisions  { \"baseVersion\": 3, \"value\": \"...\" }\n-> 交易內比對最新 version == 3 ? 寫入 version 4 (201) : 回傳 409 Conflict\n-> DB 帳號僅授 SELECT / INSERT，歷程不可 UPDATE / DELETE"
       }
     ];
 
@@ -924,7 +936,7 @@ DELETE /cards  -> 403 Forbidden    (伺服器理解請求但拒絕處理)</pre>
             <b>✓ ${apiQuiz === 1 ? "答對了！已完成 API 單元 1" : "已完成本單元（可重新作答或直接複習題卡）"}</b><br />
             <code>OPTIONS 204</code> 與 <code>GET 401</code> 兩邊都帶有符合的 <code>Access-Control-Allow-Origin</code> 標頭，代表 CORS 沒有擋住（前端也讀得到 401）；真正失敗的是 <code>GET</code> 請求少了 <code>Authorization</code> 標頭，補上有效憑證或導向登入即可！
             <div style="margin-top:10px;">
-              <button class="btn btn-primary" style="width:100%;" onclick="reviewApiCards()">👉 複習 API 流程題卡（10 題）</button>
+              <button class="btn btn-primary" style="width:100%;" onclick="reviewApiCards()">👉 複習 API 流程題卡（11 題）</button>
             </div>
           </div>
         ` : apiQuiz !== null ? `
@@ -980,7 +992,7 @@ GET     /api/cards -> 401 Unauthorized
       if (list.length === 0) {
         document.getElementById("c-index").textContent = "0 / 0";
         document.getElementById("c-cat").textContent = "無題目";
-        document.getElementById("c-question").textContent = "目前「待複習」沒有題目！請點選上方「全部 (10)」繼續練習。";
+        document.getElementById("c-question").textContent = "目前「待複習」沒有題目！請點選上方「全部 (11)」繼續練習。";
         document.getElementById("c-hint").classList.add("hidden");
         document.getElementById("c-reveal").classList.add("hidden");
         document.getElementById("c-answer").classList.add("hidden");

@@ -220,7 +220,7 @@
         <h1 class="title">🛡️ 資安與 API 防護</h1>
       </div>
       <div class="header-actions">
-        <span id="progress-badge" class="badge-progress">已記住 0 / 10</span>
+        <span id="progress-badge" class="badge-progress">已記住 0 / 13</span>
         <button onclick="toggleTheme()" class="icon-btn" title="切換深淺色">🌓</button>
         <button onclick="resetAll()" class="icon-btn" title="重置進度">重置</button>
       </div>
@@ -234,9 +234,9 @@
     </div>
 
     <div id="cat-bar" class="cat-bar hidden">
-      <button id="cat-all" class="cat-pill active" onclick="setCategory('all')">全部 (10)</button>
-      <button id="cat-fe" class="cat-pill" onclick="setCategory('fe')">前端防護 (3)</button>
-      <button id="cat-be" class="cat-pill" onclick="setCategory('be')">後端與 API (5)</button>
+      <button id="cat-all" class="cat-pill active" onclick="setCategory('all')">全部 (13)</button>
+      <button id="cat-fe" class="cat-pill" onclick="setCategory('fe')">前端防護 (4)</button>
+      <button id="cat-be" class="cat-pill" onclick="setCategory('be')">後端與 API (7)</button>
       <button id="cat-key" class="cat-pill" onclick="setCategory('key')">金鑰管控 (2)</button>
       <button id="cat-review" class="cat-pill" onclick="setCategory('review')">待複習 (0)</button>
     </div>
@@ -287,7 +287,7 @@
       <div id="touch-card" class="card">
         <div class="card-meta">
           <div class="meta-left">
-            <span id="c-index" class="q-num">Q1 (1/8)</span>
+            <span id="c-index" class="q-num">Q1 (1/13)</span>
             <span id="c-cat" class="q-cat">前端防護</span>
             <span id="c-status" class="status-tag hidden"></span>
           </div>
@@ -478,6 +478,43 @@
           "• <b>優雅降級（Graceful Degradation）</b>：當次要依賴（如寫入進度 DB 或 AI 生成）過載時，暫時關閉該次要功能並提示稍後重試，<b>保住核心「讀題庫」服務照常運作</b>。"
         ],
         code: "硬扛不降級 -> DB 塞爆 + OOM -> 全站一起掛\n優雅降級   -> 寫入回 503 提示稍後重試，核心讀題庫仍 200 OK"
+      },
+      {
+        id: 11,
+        cat: "be",
+        catName: "後端與 API",
+        q: "舊桌面程式（如 WinForm）要開啟新 Web 系統時，為什麼不能把密鑰寫死在 EXE 裡加密網址，且為什麼「短效一次性票券（Launch Ticket）」不能只在 GET 網址直接消耗？",
+        hint: "想想執行檔能不能保密，以及 GET 網址被預載或誘導點擊（登入 CSRF）會發生什麼事。",
+        ans: [
+          "• <b>1. 桌面 EXE 無法保密</b>：安裝在每台電腦上的執行檔都能被反組譯抽出靜態密鑰，且全公司共用一把密鑰難以輪換；正確做法是由桌面程式拿「可由伺服器驗證的使用者憑證」向後端申請短效（30–60 秒）一次性票券。",
+          "• <b>2. 防預載消耗與登入 CSRF</b>：GET 網址可能被瀏覽器預載或遭誘導點擊觸發登入 CSRF。交接頁應先立即清除網址中的 <code>?ticket=</code>（設 <code>Referrer-Policy: no-referrer</code>、<code>Cache-Control: no-store</code>），再由瀏覽器確認目前登入身分與票券操作者一致、搭配防偽驗證（CSRF Token）以同源 POST 原子消耗（如 Redis <code>GETDEL</code>／Lua）。"
+        ],
+        code: "1. EXE 持伺服器可驗憑證 -> POST /launch-ticket -> 取得 30–60s 一次性 ticket\n2. 交接頁清除 URL ?ticket=（no-referrer + no-store）\n3. 同源 POST + CSRF Token + 確認登入身分一致 -> Redis GETDEL / Lua 原子消耗"
+      },
+      {
+        id: 12,
+        cat: "fe",
+        catName: "前端防護",
+        q: "在醫院或門市等「多人共用同一台電腦」的環境下，為什麼只把 Session 放進 HttpOnly Cookie 還不夠？還需要補哪些防線？",
+        hint: "想想換班交接、上一頁還原、背景輪詢與多開分頁四個情境。",
+        ans: [
+          "• <b>1. 雙重逾時</b>：除了「閒置逾時（如 15–30 分鐘，背景輪詢不可延長）」，還必須設「絕對上限（如 4–8 小時不跨班別）」。",
+          "• <b>2. 限制快取與上一頁／前景重驗</b>：敏感頁面與 API 使用 <code>Cache-Control: no-store</code> 限制 HTTP 快取；還要在登出或換人時撤銷舊工作階段，並在上一頁還原或舊分頁回到前景時重新驗權，確認後才顯示敏感內容。",
+          "• <b>3. 多視窗隔離</b>：多開分頁時不把「目前操作對象」存在跨分頁共用的 Session，避免互相覆蓋。"
+        ],
+        code: "閒置 15–30m（輪詢不展延）+ 絕對上限 4–8h\nCache-Control: no-store + 登出/換人撤銷 Session + 上一頁/前景重驗\n目前操作對象放頁面 URL/State，不放跨分頁共用 Session"
+      },
+      {
+        id: 13,
+        cat: "be",
+        catName: "後端與 API",
+        q: "為什麼「應用程式一般日誌只排除姓名」還不夠？一般日誌與「專用稽核日誌」應該怎麼分流？",
+        hint: "反代 Nginx 或錯誤追蹤工具常記錄完整 URL，裡面可能藏了什麼？",
+        ans: [
+          "• <b>1. URL 路徑常藏敏感識別碼</b>：若 API 路由為 <code>/patients/12345678</code> 或 <code>/launch?ticket=...</code>，反代（Nginx）、APM 與例外日誌記錄原始 URL 時就會把病歷號與短票外洩到一般日誌。",
+          "• <b>2. 採集端分流原則</b>：一般應用／反代／錯誤追蹤日誌只記<b>路由模板</b>與相關識別碼，採集時排除敏感 path、query、headers 與 body；只有依法規核准、具備獨立存取與留存管制的<b>專用稽核日誌</b>，才記錄必要的「誰、何時、因何情境查改了哪筆資料與結果」。"
+        ],
+        code: "一般應用/反代日誌 -> route=/patients/:id status=200 request_id=req-9a8b（去識別化）\n專用稽核日誌      -> actor, timestamp, purpose, target_id, action, result（獨立權限與留存管制）"
       }
     ];
 
@@ -703,7 +740,7 @@ done</pre>
               <b>✓ ${quiz === 0 ? "答對了！已完成資安單元 1" : "已完成本單元（可重新作答或直接複習題卡）"}</b><br />
               公開儲存庫上的金鑰幾秒內就會被自動化爬蟲掃走，必須<b>第一時間吊銷並重發金鑰</b>；接著用 <code>git rm --cached .env</code> 停止追蹤、補進 <code>.gitignore</code>（用 <code>git check-ignore -v .env</code> 確認），必要時再清理既有歷史並查帳單。
               <div style="margin-top:10px;">
-                <button class="btn btn-primary" style="width:100%;" onclick="reviewSecCards()">👉 複習資安與 API 防護題卡（10 題）</button>
+                <button class="btn btn-primary" style="width:100%;" onclick="reviewSecCards()">👉 複習資安與 API 防護題卡（13 題）</button>
               </div>
             </div>
           ` : quiz !== null ? `
@@ -793,7 +830,7 @@ fetch(upstream, { signal: AbortSignal.timeout(5000) }); // 3b. 下游 API / DB �
               <b>✓ ${quiz === 1 ? "答對了！已完成資安單元 2" : "已完成本單元（可重新作答或直接複習題卡）"}</b><br />
               日誌證據直接指向 <code>limit=9999999</code> 撈了 50 萬筆把連線池拖乾。對症下藥是先在入口把分頁硬上限鎖死（如 <code>&lt;= 50</code>）、對熱門題庫加快取，再搭配逾時與限流。
               <div style="margin-top:10px;">
-                <button class="btn btn-primary" style="width:100%;" onclick="reviewSecCards()">👉 複習資安與 API 防護題卡（10 題）</button>
+                <button class="btn btn-primary" style="width:100%;" onclick="reviewSecCards()">👉 複習資安與 API 防護題卡（13 題）</button>
               </div>
             </div>
           ` : quiz !== null ? `
@@ -843,7 +880,7 @@ fetch(upstream, { signal: AbortSignal.timeout(5000) }); // 3b. 下游 API / DB �
       if (!list.length) {
         document.getElementById("c-index").textContent = "0 / 0";
         document.getElementById("c-cat").textContent = "無題目";
-        document.getElementById("c-question").textContent = "目前「待複習」沒有題目！請點選上方「全部 (10)」繼續練習。";
+        document.getElementById("c-question").textContent = "目前「待複習」沒有題目！請點選上方「全部 (13)」繼續練習。";
         document.getElementById("c-hint").classList.add("hidden");
         document.getElementById("c-reveal").classList.add("hidden");
         document.getElementById("c-answer").classList.add("hidden");
