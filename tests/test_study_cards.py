@@ -97,17 +97,24 @@ class TestStudyCardsSite(unittest.TestCase):
                 list(range(1, expected_total + 1)),
                 f"Card IDs mismatch in {href}: expected 1..{expected_total}, got {card_ids}",
             )
-            self.assertIn(f"已記住 0 / {expected_total}", page_text, f"Badge mismatch in {href}")
-            self.assertIn(f"全部 ({expected_total})", page_text, f"All-pill mismatch in {href}")
+            m_badge = re.search(r'id="progress-badge"[^>]*>已記住 0 / (\d+)<', page_text)
+            self.assertIsNotNone(m_badge, f"Missing progress-badge in {href}")
+            self.assertEqual(int(m_badge.group(1)), expected_total, f"Badge count mismatch in {href}")
+
+            m_all = re.search(r'id="cat-all"[^>]*>全部 \((\d+)\)<', page_text)
+            self.assertIsNotNone(m_all, f"Missing cat-all pill in {href}")
+            self.assertEqual(int(m_all.group(1)), expected_total, f"All-pill count mismatch in {href}")
 
             cats = re.findall(r'\bcat:\s*"([^"]+)"', cards_block)
             cat_counts = {}
             for cat in cats:
                 cat_counts[cat] = cat_counts.get(cat, 0) + 1
             for cat, count in cat_counts.items():
-                self.assertRegex(
-                    page_text,
-                    rf'id="cat-{re.escape(cat)}"[^>]*>[^<]*\({count}\)<',
+                m_cat = re.search(rf'id="cat-{re.escape(cat)}"[^>]*>[^<]*\((\d+)\)<', page_text)
+                self.assertIsNotNone(m_cat, f"Missing cat-{cat} pill in {href}")
+                self.assertEqual(
+                    int(m_cat.group(1)),
+                    count,
                     f"Category pill count mismatch for {cat} ({count}) in {href}",
                 )
 

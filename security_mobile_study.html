@@ -487,9 +487,9 @@
         hint: "想想執行檔能不能保密，以及 GET 網址被預載或誘導點擊（登入 CSRF）會發生什麼事。",
         ans: [
           "• <b>1. 桌面 EXE 無法保密</b>：安裝在每台電腦上的執行檔都能被反組譯抽出靜態密鑰，且全公司共用一把密鑰難以輪換；正確做法是由桌面程式拿「可由伺服器驗證的使用者憑證」向後端申請短效（30–60 秒）一次性票券。",
-          "• <b>2. 防預載消耗與登入 CSRF</b>：GET 網址可能被瀏覽器預載或遭誘導點擊觸發登入 CSRF。交接頁應先立即清除網址中的 <code>?ticket=</code>（設 <code>Referrer-Policy: no-referrer</code>、<code>Cache-Control: no-store</code>），再由瀏覽器確認目前登入身分與票券操作者一致、搭配防偽驗證（CSRF Token）以同源 POST 原子消耗（如 Redis <code>GETDEL</code>／Lua）。"
+          "• <b>2. 防預載消耗與登入 CSRF</b>：GET 網址可能被瀏覽器預載或遭誘導點擊觸發登入 CSRF。交接頁應先立即清除網址中的 <code>?ticket=</code>（設 <code>Referrer-Policy: no-referrer</code>、<code>Cache-Control: no-store</code>），再以同源 POST 連同 CSRF Token 送交<b>後端驗證</b>目前 Session、CSRF Token 與票券操作者一致，通過後才原子消耗票券（例如以 Redis Lua 腳本比對歸屬後刪除；單純 <code>GETDEL</code> 只做原子讀刪、不驗歸屬）。"
         ],
-        code: "1. EXE 持伺服器可驗憑證 -> POST /launch-ticket -> 取得 30–60s 一次性 ticket\n2. 交接頁清除 URL ?ticket=（no-referrer + no-store）\n3. 同源 POST + CSRF Token + 確認登入身分一致 -> Redis GETDEL / Lua 原子消耗"
+        code: "1. EXE 持伺服器可驗憑證 -> POST /launch-ticket -> 取得 30–60s 一次性 ticket\n2. 交接頁清除 URL ?ticket=（no-referrer + no-store）\n3. 同源 POST + CSRF Token -> 後端驗 Session、CSRF 與票券歸屬一致 -> 原子消耗（如 Redis Lua 驗主後刪）"
       },
       {
         id: 12,
@@ -502,7 +502,7 @@
           "• <b>2. 限制快取與上一頁／前景重驗</b>：敏感頁面與 API 使用 <code>Cache-Control: no-store</code> 限制 HTTP 快取；還要在登出或換人時撤銷舊工作階段，並在上一頁還原或舊分頁回到前景時重新驗權，確認後才顯示敏感內容。",
           "• <b>3. 多視窗隔離</b>：多開分頁時不把「目前操作對象」存在跨分頁共用的 Session，避免互相覆蓋。"
         ],
-        code: "閒置 15–30m（輪詢不展延）+ 絕對上限 4–8h\nCache-Control: no-store + 登出/換人撤銷 Session + 上一頁/前景重驗\n目前操作對象放頁面 URL/State，不放跨分頁共用 Session"
+        code: "閒置 15–30m（輪詢不展延）+ 絕對上限 4–8h\nCache-Control: no-store + 登出/換人撤銷 Session + 上一頁/前景重驗\n目前操作對象放各分頁獨立頁面狀態（避免敏感識別碼進 URL／瀏覽歷史，也不放跨分頁共用 Session）"
       },
       {
         id: 13,
