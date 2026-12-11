@@ -124,6 +124,11 @@ class TestStudyDocExamples(unittest.TestCase):
         self.assertNotIn("尚無後端", html)
         self.assertIn("python3 backend/study_api.py --require-auth", html)
         self.assertIn("docker compose --profile auth up -d --build --wait study-api-auth", html)
+        self.assertIn("-X POST http://127.0.0.1:8787/api/explain", html)
+        self.assertIn("for i in {1..21}; do", html)
+        self.assertIn("Authorization: Bearer $TOKEN", html)
+        self.assertIn("tests/test_multiuser_security.py", html)
+        self.assertIn("tests/test_explain_eval.py", html)
 
 
 if __name__ == "__main__":
