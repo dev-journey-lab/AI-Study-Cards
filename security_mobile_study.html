@@ -693,7 +693,7 @@ git check-ignore -v .env   # 確認 Git 確實忽略 .env</pre>
           body.innerHTML = `
             <div class="step-label">步驟 3 / 5・後端加上限流（示意輸出）</div>
             <div class="step-op">連打 10 次受保護 API，超過額度時後端應回傳 <code>429</code> 與 <code>Retry-After</code></div>
-            <pre class="code-block"># 【示意輸出：靜態版尚無後端 /api/explain】
+            <pre class="code-block"># 【示意輸出：啟動 --require-auth 後端後可實測 /api/explain 限流】
 HTTP/1.1 429 Too Many Requests
 Retry-After: 60
 {"code":"RATE_LIMITED","message":"請 60 秒後再試"}</pre>
@@ -862,15 +862,15 @@ fetch(upstream, { signal: AbortSignal.timeout(5000) }); // 3b. 下游 API / DB �
       nextBtn.classList.toggle("hidden", step === 4);
 
       document.getElementById("sec-deliverable").innerHTML = isU1
-        ? `<summary>📝 階段實作核對（目前靜態版可交出的檢查證據）</summary>
+        ? `<summary>📝 階段實作核對（本機後端與 Docker 多人模式實測）</summary>
            <div style="margin-top:8px;line-height:1.55;">
-             • 檢查 <code>.gitignore</code> 已列入 <code>.env</code>（可用 <code>git check-ignore -v .env</code> 驗證），且所有前端 <code>.html</code> 無硬編碼密鑰。<br />
-             • 註：本倉庫目前為靜態網頁版，尚無後端 <code>/api/explain</code>；限流 <code>429</code> 與 <code>Retry-After</code> 實機壓測將於後端練習版加入後進行。
+             • 檢查 <code>.gitignore</code> 與 <code>.dockerignore</code> 皆已列入 <code>.env</code>（可用 <code>git check-ignore -v .env</code> 驗證），且所有前端 <code>.html</code> 無硬編碼密鑰。<br />
+             • 本機啟動 <code>python3 backend/study_api.py --require-auth</code>（或 <code>docker compose --profile auth up -d --build --wait study-api-auth</code>），實測未登入回 <code>401</code>、跨帳號回 <code>403</code>，以及 <code>/api/auth/login</code> 與 <code>/api/explain</code> 超額限流回 <code>429</code> 與 <code>Retry-After</code>（亦可跑 <code>python3 -m unittest tests/test_multiuser_security.py -v</code>）。
            </div>`
-        : `<summary>📝 階段實作核對（規劃進入後端練習版時的驗收清單）</summary>
+        : `<summary>📝 階段實作核對（本機可實測上限＋進階分頁設計）</summary>
            <div style="margin-top:8px;line-height:1.55;">
-             • 針對 <code>GET /api/cards</code> 與 <code>POST /api/explain</code> 各自寫出分級限流、Body 上限、分頁上限與逾時設定表。<br />
-             • 實作後端練習版時，以 <code>curl</code> 實測超額回 <code>429</code>、帶 <code>?limit=9999</code> 仍被截斷為 <code>50</code> 筆。
+             • 現有 <code>backend/study_api.py</code> 已內建 Body 上限（4KB，超額回 <code>413</code>）、多人模式分級限流（<code>429</code>＋<code>Retry-After</code>）與 <code>/api/explain</code> 逾時降級（<code>504</code>），可於本機或執行 <code>tests/test_explain_defense_regression.py</code> 實測。<br />
+             • 進階練習：若自行擴充 <code>GET /api/cards</code> 分頁端點，規劃 <code>?limit=</code> 預設 <code>20</code>、正整數驗證（非法回 <code>400</code>）與上限 <code>50</code> 筆截斷。
            </div>`;
     }
 

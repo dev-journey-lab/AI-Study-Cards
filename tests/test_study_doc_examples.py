@@ -119,6 +119,12 @@ class TestStudyDocExamples(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS card_progress", snippet)
         self.assertIn("PRIMARY KEY (user_id, topic, card_id)", snippet)
 
+    def test_security_page_deliverable_matches_current_backend_and_compose_wait(self):
+        html = (ROOT / "security_mobile_study.html").read_text(encoding="utf-8")
+        self.assertNotIn("尚無後端", html)
+        self.assertIn("python3 backend/study_api.py --require-auth", html)
+        self.assertIn("docker compose --profile auth up -d --build --wait study-api-auth", html)
+
 
 if __name__ == "__main__":
     unittest.main()
